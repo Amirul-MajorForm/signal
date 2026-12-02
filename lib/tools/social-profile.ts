@@ -192,7 +192,7 @@ for (const platform of ['tiktok', 'instagram'] as const) {
     mode: 'profile',
     parse: raw => {
       const handle = handleFrom(String(raw.handle ?? raw.query ?? ''))
-      if (!handle || !/^[A-Za-z0-9._]{1,40}$/.test(handle)) throw new Error(`Enter a ${name} @username or profile URL.`)
+      if (!handle || !/^[A-Za-z0-9._]{1,40}$/.test(handle)) throw new Error(`Enter ${platform === 'instagram' ? 'an' : 'a'} ${name} @username or profile URL.`)
       return { handle, context: String(raw.context ?? '').trim() }
     },
     label: i => `@${i.handle}`,

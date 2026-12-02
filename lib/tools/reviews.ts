@@ -12,6 +12,8 @@ interface Input extends Record<string, unknown> {
   location: string
   context: string
   places: number
+  /** Brand report: reviews OF this business, not reviews that mention a keyword */
+  brandMode: boolean
 }
 
 interface RawReview { author: string; rating: number; date: string; text: string; place?: string; url?: string }
@@ -57,12 +59,13 @@ registerJob<Input, ReviewsResult>({
       query,
       location: String(raw.location ?? '').trim() || 'Singapore',
       context: String(raw.context ?? '').trim(),
-      places: Math.min(40, Math.max(5, Number(raw.places) || 20)),
+      places: Math.min(40, Math.max(3, Number(raw.places) || 20)),
+      brandMode: raw.brandMode === true,
     }
   },
   label: i => i.query,
-  sub: i => `${i.location} · ${i.places} places`,
-  cacheKey: i => `${i.query.toLowerCase()}|${i.location.toLowerCase()}|${i.places}|${i.context}`,
+  sub: i => (i.brandMode ? `${i.location} · brand locations` : `${i.location} · ${i.places} places`),
+  cacheKey: i => `${i.query.toLowerCase()}|${i.location.toLowerCase()}|${i.places}|${i.context}|${i.brandMode ? 'brand' : 'kw'}`,
   run: async (input, ctx) => {
     if (isMock()) return mockReviewsResult(input, ctx)
     let raw: RawReview[]
@@ -74,8 +77,10 @@ registerJob<Input, ReviewsResult>({
           search: [input.query],
           search_location: input.location,
           search_limit: input.places,
-          limit: 10, // 10 reviews per place keeps the sample varied
-          searchKeyword: input.query,
+          // Keyword mode: 10 per place across many places, only reviews mentioning the term.
+          // Brand mode: more reviews from the brand's own few locations, no keyword filter.
+          limit: input.brandMode ? 25 : 10,
+          ...(input.brandMode ? {} : { searchKeyword: input.query }),
           lang: 'en',
           order: 'newest',
           source: 'google',
@@ -84,6 +89,13 @@ registerJob<Input, ReviewsResult>({
         { timeoutMs: 180_000, label: 'Google reviews scraper', onTick: f => ctx.phase('Scraping Google Maps reviews', 8 + f * 52) },
       )
       raw = items.map(mapReview)
+      if (input.brandMode) {
+        // Maps search can return nearby competitors; keep places whose name matches the brand when enough do.
+        const words = input.query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(w => w.length > 2)
+        const norm = (s?: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        const own = raw.filter(r => words.some(w => norm(r.place).includes(w)))
+        if (own.length >= 5) raw = own
+      }
       if (!items.length) throw new ScrapeError(`No reviews came back for "${input.query}" in ${input.location}. Try a broader term or a different location.`)
     }
 

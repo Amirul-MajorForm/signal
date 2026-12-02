@@ -1,12 +1,14 @@
 'use client'
 
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Topbar } from '@/components/Shell'
-import { Card, Empty, Skeleton } from '@/components/ui'
-import { RunRow, useRuns } from '@/components/run'
-import { TOOLS } from '@/lib/tools-meta'
-import { ago } from '@/lib/format'
+import { Card, Empty, ErrorPanel, Skeleton } from '@/components/ui'
+import { RunRow, startRunApi, useRuns } from '@/components/run'
+import { BrandForm } from '@/components/brand'
+import type { Launch } from '@/components/ToolPage'
+import { SINGLE_TOOLS } from '@/lib/tools-meta'
 
 function greetingText() {
   const h = new Date().getHours()
@@ -30,9 +32,24 @@ function TypedGreeting() {
 const PLATFORM_LABEL: Record<string, string> = { google: 'Google', tiktok: 'TikTok', instagram: 'Instagram', meta: 'Meta + Google' }
 
 export default function Home() {
+  const router = useRouter()
   const { runs } = useRuns(undefined, 200)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const latest = runs?.slice(0, 8)
   const running = runs?.filter(r => r.status === 'running').length ?? 0
+
+  const launch: Launch = async (mode, input) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { id, cached } = await startRunApi('brand', mode, input)
+      router.push(`/brand?run=${id}${cached ? '&cached=1' : ''}`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
 
   return (
     <>
@@ -41,28 +58,34 @@ export default function Home() {
         <div>
           <TypedGreeting />
           <p className="intro">
-            Pick a tool to research a category, a competitor or a platform.
+            Build a brand report, or pick a single tool below.
             {running ? ` ${running} run${running > 1 ? 's are' : ' is'} in progress.` : ''}
           </p>
         </div>
 
-        <div className="grid-2" style={{ gap: 12 }}>
-          {TOOLS.map(t => {
-            const mine = runs?.filter(r => r.tool === t.id) ?? []
-            const last = mine.find(r => r.status === 'complete')
+        <section className="card" style={{ borderLeft: '4px solid var(--accent)' }}>
+          <div className="card-head">
+            <div>
+              <h2 className="card-title">Brand report</h2>
+              <div className="card-note">Runs every tool you have inputs for, then Claude writes one consolidated report for pitch prep.</div>
+            </div>
+            <Link href="/brand" className="btn sm">Saved reports</Link>
+          </div>
+          <BrandForm launch={launch} busy={busy} />
+          {error ? <div style={{ marginTop: 12 }}><ErrorPanel title="Could not start the report">{error}</ErrorPanel></div> : null}
+        </section>
+
+        <div className="label" style={{ marginBottom: -8 }}>Single tools</div>
+        <div className="tools-row">
+          {SINGLE_TOOLS.map(t => {
+            const n = runs?.filter(r => r.tool === t.id).length ?? 0
             return (
-              <Link key={t.id} href={t.href} className="alert">
+              <Link key={t.id} href={t.href} className="alert" title={t.description}>
                 <div className="alert-body">
-                  <div className="alert-top">
-                    <span className={`plat plat-${t.platform === 'meta' ? 'meta' : t.platform}`}>{PLATFORM_LABEL[t.platform ?? 'google']}</span>
-                    <span>{t.modes.map(m => m.label).join(' · ')}</span>
-                  </div>
+                  <div className="alert-top"><span className={`plat plat-${t.platform}`}>{PLATFORM_LABEL[t.platform ?? 'google']}</span><span className="ellipsis">{t.modes.map(m => m.label).join(' · ')}</span></div>
                   <div className="alert-name">{t.name}</div>
-                  <div className="alert-detail">{t.description}</div>
                 </div>
-                <span className="alert-tag muted" style={{ textAlign: 'right' }}>
-                  {runs === null ? '' : mine.length ? <>{mine.length} saved<br /><span style={{ fontWeight: 500 }}>last {ago(last?.createdAt ?? mine[0].createdAt)}</span></> : 'No runs yet'}
-                </span>
+                <span className="alert-tag muted">{runs === null ? '' : n ? `${n} saved` : 'No runs yet'}</span>
               </Link>
             )
           })}

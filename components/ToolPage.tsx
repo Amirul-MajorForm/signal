@@ -17,6 +17,11 @@ export interface ToolPageProps {
   renderForm: (mode: string, launch: Launch, busy: boolean) => ReactNode
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   renderResult: (run: Run<any>, launch: Launch) => ReactNode
+  /** Custom in-progress view, used when a running job publishes a partial result */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  renderRunning?: (run: Run<any>) => ReactNode
+  /** Replace the default form card (e.g. a wider custom layout) */
+  formTitle?: string
 }
 
 /**
@@ -24,7 +29,7 @@ export interface ToolPageProps {
  *  - no ?run: mode switch, input form, this tool's recent runs
  *  - ?run=<id>: progress while running, then the result (state lives in the URL so links can be shared)
  */
-export function ToolPage({ tool, renderForm, renderResult }: ToolPageProps) {
+export function ToolPage({ tool, renderForm, renderResult, renderRunning, formTitle }: ToolPageProps) {
   const meta = toolById(tool)!
   const params = useSearchParams()
   const router = useRouter()
@@ -48,7 +53,7 @@ export function ToolPage({ tool, renderForm, renderResult }: ToolPageProps) {
     }
   }
 
-  if (runId) return <RunView key={runId} id={runId} cached={cached} launch={launch} renderResult={renderResult} />
+  if (runId) return <RunView key={runId} id={runId} cached={cached} launch={launch} renderResult={renderResult} renderRunning={renderRunning} />
 
   const setMode = (m: string) => router.replace(`${path}?mode=${m}`)
   const currentMode = meta.modes.find(m => m.id === mode) ?? meta.modes[0]
@@ -59,7 +64,7 @@ export function ToolPage({ tool, renderForm, renderResult }: ToolPageProps) {
         {meta.modes.length > 1 ? <Segmented label="Mode" options={meta.modes.map(m => ({ id: m.id, label: m.label }))} value={currentMode.id} onChange={setMode} /> : null}
       </Topbar>
       <div className="content">
-        <Card title={currentMode.hint} note="Runs are saved to Run history. The same search within 24 hours reuses the saved result instead of scraping again.">
+        <Card title={formTitle ?? currentMode.hint} note="Runs are saved to Run history. The same search within 24 hours reuses the saved result instead of scraping again.">
           {renderForm(currentMode.id, launch, busy)}
           {launchError ? <div style={{ marginTop: 12 }}><ErrorPanel title="Could not start the run">{launchError}</ErrorPanel></div> : null}
         </Card>
@@ -84,7 +89,7 @@ function RecentRuns({ tool }: { tool: ToolId }) {
   )
 }
 
-function RunView({ id, cached, launch, renderResult }: { id: string; cached: boolean; launch: Launch; renderResult: ToolPageProps['renderResult'] }) {
+function RunView({ id, cached, launch, renderResult, renderRunning }: { id: string; cached: boolean; launch: Launch; renderResult: ToolPageProps['renderResult']; renderRunning?: ToolPageProps['renderRunning'] }) {
   const { run, error } = useRun(id)
   const router = useRouter()
   const path = usePathname()
@@ -107,7 +112,7 @@ function RunView({ id, cached, launch, renderResult }: { id: string; cached: boo
 
   const back = (
     <button className="btn" onClick={() => router.push(`${path}?mode=${run?.mode ?? ''}`)}>
-      <IconBack /> New search
+      <IconBack /> {run?.tool === 'brand' ? 'New report' : 'New search'}
     </button>
   )
 
@@ -148,7 +153,7 @@ function RunView({ id, cached, launch, renderResult }: { id: string; cached: boo
           </p>
         ) : null}
         {run.sourceRunId ? <p className="muted small" style={{ marginBottom: -8 }}>Re-analysed from saved posts with different filters. No new scrape.</p> : null}
-        {run.status === 'running' ? <RunProgress run={run} /> : null}
+        {run.status === 'running' ? (renderRunning && run.result ? renderRunning(run) : <RunProgress run={run} />) : null}
         {run.status === 'error' ? (
           <ErrorPanel title="This run failed">
             {run.error}

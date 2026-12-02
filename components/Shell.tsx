@@ -3,9 +3,9 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { TOOLS } from '@/lib/tools-meta'
+import { SINGLE_TOOLS } from '@/lib/tools-meta'
 import {
-  IconAds, IconHistory, IconHome, IconInstagram, IconMenu, IconMoon, IconSearch, IconStar, IconSun, IconTikTok, LogoMark,
+  IconAds, IconHistory, IconReport, IconHome, IconInstagram, IconMenu, IconMoon, IconSearch, IconStar, IconSun, IconTikTok, LogoMark,
 } from './icons'
 
 const ICONS: Record<string, (p: object) => ReactNode> = {
@@ -46,7 +46,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link href="/" className={`sb-item${isActive('/') ? ' active' : ''}`} aria-current={isActive('/') ? 'page' : undefined}>
               <IconHome /> Overview
             </Link>
-            {TOOLS.map(t => {
+            {SINGLE_TOOLS.map(t => {
               const Icon = ICONS[t.id]
               return (
                 <Link key={t.id} href={t.href} className={`sb-item${isActive(t.href) ? ' active' : ''}`} aria-current={isActive(t.href) ? 'page' : undefined}>
@@ -57,6 +57,9 @@ export function Shell({ children }: { children: ReactNode }) {
           </nav>
           <div className="sb-label">Saved</div>
           <nav className="sb-nav">
+            <Link href="/brand" className={`sb-item${isActive('/brand') ? ' active' : ''}`}>
+              <IconReport /> Brand reports
+            </Link>
             <Link href="/history" className={`sb-item${isActive('/history') ? ' active' : ''}`}>
               <IconHistory /> Run history
             </Link>

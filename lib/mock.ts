@@ -281,3 +281,32 @@ export function mockAdsResult(kind: 'pages' | 'advertisers' | 'brand' | 'categor
     return { result, headline: `${ads.length} ads · 9 active in last 30d · 2 surfaces` }
   })()
 }
+
+// ── Brand report ─────────────────────────────────────────────
+export async function mockBrandReport(brand: string): Promise<import('./types').BrandReport> {
+  await wait(1500)
+  return {
+    headline: 'Customers buy the doctor. The ads sell the discount.',
+    headlineContext: `Reviewers of ${brand} praise the doctor's honesty more than anything else (14 of 48 reviews), yet most Meta ads lead with a price or free consult and none feature her. The best Instagram posts are doctor-led explainers that have never been run as ads.`,
+    findings: [
+      { type: 'customers_vs_ads', title: 'Ads never mention what customers value most', body: 'Doctor expertise and "no hard selling" are the top review themes. Neither appears in any of the 14 Meta ads, which lean on price and urgency.', evidence: [{ label: 'Reviews say', text: '"Honest doctor who told me I did not need the more expensive option." ★★★★★' }, { label: 'Ads say', text: '"Book your first session at $88. Limited slots this month!" ROAST 4/10' }] },
+      { type: 'organic_vs_paid', title: 'Their best organic content has never been tested as an ad', body: 'The top Instagram posts are doctor-to-camera reels at about 3x the account average. Active Meta ads are static images and promo carousels.', evidence: [{ label: 'Instagram top post', text: '"Is it painful? Our doctor answers" · reel' }, { label: 'Meta ads', text: '0 of 14 use the doctor on camera' }] },
+      { type: 'search_reputation', title: 'A Reddit thread about wait times ranks on page one', body: 'Page one is mostly owned pages, but a Reddit thread on long waits ranks for the brand name, matching the top complaint in reviews.', evidence: [] },
+    ],
+    strengths: ['Trusted, named doctor that customers mention unprompted', 'Transparent pricing praised in reviews', 'Consistent Google Ads presence on Search and YouTube'],
+    weaknesses: ['Meta creative is generic and price-led', 'Wait times and aftercare drag down reviews and show up in search', 'Instagram hooks open on the logo, not the patient question'],
+    pitchAngles: [
+      { angle: 'Put the doctor in the ads', body: 'The doctor is their most-praised asset and appears in zero ads. A doctor-to-camera series is the fastest creative win.', sources: ['reviews', 'meta'] },
+      { angle: 'Turn proven organic into paid', body: 'Their reels already outperform everything else on the account. Test them as ads before making anything new.', sources: ['instagram', 'meta'] },
+      { angle: 'Own "no hard selling"', body: 'Reviewers reward them for not upselling. Competitors cannot claim that line.', sources: ['reviews'] },
+      { angle: 'Fix the search story', body: 'Answer wait times publicly so the Reddit thread is not the only voice on page one.', sources: ['search', 'reviews'] },
+    ],
+    actions: [
+      { action: 'Launch a doctor-led video ad set', channel: 'meta', impact: 'high', effort: 'medium', why: 'Top review theme, absent from all ads' },
+      { action: 'Boost the top 3 Instagram reels as ads', channel: 'meta', impact: 'high', effort: 'low', why: '3x average engagement, never promoted' },
+      { action: 'Rewrite hooks to open on the patient question', channel: 'instagram', impact: 'medium', effort: 'low', why: 'Hooks rated moderate; logo-first openings' },
+      { action: 'Publish a wait-time and aftercare FAQ', channel: 'website', impact: 'medium', effort: 'low', why: 'Reddit thread ranks for brand name' },
+      { action: 'Add a "no hard selling" line to search ads', channel: 'google', impact: 'low', effort: 'low', why: 'Differentiator competitors cannot claim' },
+    ],
+  }
+}

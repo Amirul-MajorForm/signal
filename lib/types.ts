@@ -1,6 +1,6 @@
 // Shared types for every tool. Server handlers produce these; pages render them.
 
-export type ToolId = 'reviews' | 'search' | 'tiktok' | 'instagram' | 'ads'
+export type ToolId = 'reviews' | 'search' | 'tiktok' | 'instagram' | 'ads' | 'brand'
 
 export type RunStatus = 'running' | 'complete' | 'error'
 
@@ -292,4 +292,52 @@ export interface PageLookupResult {
 
 export interface AdvertiserLookupResult {
   advertisers: { advertiserId: string; advertiserName: string; adCount: number; formats: Record<string, number>; surfaces: string[] }[]
+}
+
+// ── Brand report ─────────────────────────────────────────────
+export type SourceKey = 'reviews' | 'search' | 'meta' | 'google' | 'instagram' | 'tiktok'
+
+export interface BrandSource {
+  key: SourceKey
+  name: string
+  tool: ToolId
+  status: 'waiting' | 'running' | 'complete' | 'error' | 'skipped'
+  runId?: string
+  /** Key number when done, e.g. "48 reviews · 3 locations" */
+  detail?: string
+  /** Why it was skipped or failed */
+  reason?: string
+  phase?: string
+  progress?: number
+}
+
+export interface ScoreTile {
+  key: SourceKey
+  label: string
+  value: string
+  sub: string
+  tone?: 'good' | 'warn' | 'bad'
+  runId?: string
+  tool: ToolId
+}
+
+export interface BrandReport {
+  headline: string
+  headlineContext: string
+  findings: { type: 'customers_vs_ads' | 'organic_vs_paid' | 'search_reputation' | 'other'; title: string; body: string; evidence: { label: string; text: string }[] }[]
+  strengths: string[]
+  weaknesses: string[]
+  pitchAngles: { angle: string; body: string; sources: SourceKey[] }[]
+  actions: { action: string; channel: SourceKey | 'website'; impact: 'high' | 'medium' | 'low'; effort: 'high' | 'medium' | 'low'; why: string }[]
+}
+
+export interface BrandReportResult {
+  brand: string
+  market: string
+  website?: string
+  sources: BrandSource[]
+  scorecard: ScoreTile[]
+  report?: BrandReport
+  /** Set when the tools ran but the final write-up failed */
+  reportError?: string
 }

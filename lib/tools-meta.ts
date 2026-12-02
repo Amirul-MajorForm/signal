@@ -2,7 +2,7 @@
 import type { ToolId } from './types'
 
 export interface ToolMode { id: string; label: string; hint: string }
-export interface ToolMeta { id: ToolId; name: string; href: string; description: string; platform?: string; modes: ToolMode[] }
+export interface ToolMeta { id: ToolId; name: string; href: string; description: string; platform?: string; modes: ToolMode[]; /** Not a single tool: kept out of the tools menu */ composite?: boolean }
 
 export const TOOLS: ToolMeta[] = [
   {
@@ -45,7 +45,15 @@ export const TOOLS: ToolMeta[] = [
       { id: 'google-ads', label: 'Google', hint: 'Ads from one advertiser on Google Ads Transparency Center' },
     ],
   },
+  {
+    id: 'brand', name: 'Brand reports', href: '/brand', composite: true,
+    description: 'Runs every tool you have inputs for, then Claude writes one consolidated report for pitch prep.',
+    modes: [{ id: 'report', label: 'Brand report', hint: 'Brand report' }],
+  },
 ]
+
+/** The single tools, for the sidebar and Overview */
+export const SINGLE_TOOLS = TOOLS.filter(t => !t.composite)
 
 export const toolById = (id: string) => TOOLS.find(t => t.id === id)
 export const modeLabel = (tool: string, mode: string) => toolById(tool)?.modes.find(m => m.id === mode)?.label ?? mode

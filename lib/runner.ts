@@ -9,6 +9,8 @@ export interface JobContext {
   phase: (phase: string, progress: number) => void
   /** The saved result of the run named in input.sourceRunId, for re-analysis without scraping */
   source: <T>() => Promise<T | null>
+  /** Show an in-progress result (kept in memory, saved only when the run finishes) */
+  partial: (result: unknown) => void
 }
 
 export interface JobOutput<R> {
@@ -81,6 +83,9 @@ export async function startRun(tool: string, mode: string, rawInput: Record<stri
       const src = await getRun(sourceRunId)
       return (src?.result as T) ?? null
     },
+    partial: result => {
+      run.result = result
+    },
   }
 
   // Fire and forget. Progress lives in memory; the finished run is written to disk.
@@ -94,6 +99,7 @@ export async function startRun(tool: string, mode: string, rawInput: Record<stri
       run.progress = 100
     } catch (err) {
       console.error(`[run ${tool}/${mode}] ${run.id}`, err)
+      run.result = undefined
       run.status = 'error'
       run.error = err instanceof Error ? err.message : String(err)
     }
@@ -103,4 +109,16 @@ export async function startRun(tool: string, mode: string, rawInput: Record<stri
   })()
 
   return { id: run.id, cached: false }
+}
+
+/** Wait for another run to finish (used by the brand report to wait on its tool runs). */
+export async function waitForRun(id: string, timeoutMs = 15 * 60_000): Promise<Run> {
+  const t0 = Date.now()
+  for (;;) {
+    const r = await getRun(id)
+    if (!r) throw new Error('The run disappeared before it finished.')
+    if (r.status !== 'running') return r
+    if (Date.now() - t0 > timeoutMs) throw new Error(`Still running after ${Math.round(timeoutMs / 60000)} minutes.`)
+    await new Promise(res => setTimeout(res, 2500))
+  }
 }
