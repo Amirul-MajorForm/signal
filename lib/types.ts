@@ -1,0 +1,295 @@
+// Shared types for every tool. Server handlers produce these; pages render them.
+
+export type ToolId = 'reviews' | 'search' | 'tiktok' | 'instagram' | 'ads'
+
+export type RunStatus = 'running' | 'complete' | 'error'
+
+export interface RunMeta {
+  id: string
+  tool: ToolId
+  mode: string
+  /** What was searched, e.g. "ultherapy" or "@brand" */
+  label: string
+  /** Muted context line, e.g. "Singapore · hashtag" */
+  sub?: string
+  input: Record<string, unknown>
+  status: RunStatus
+  phase: string
+  progress: number
+  error?: string
+  /** One-line result summary for lists, e.g. "58 reviews · 4.6 avg" */
+  headline?: string
+  cacheKey: string
+  createdAt: string
+  finishedAt?: string
+  /** Lookups (pick a page/advertiser) are not saved to history */
+  ephemeral?: boolean
+  /** Run this one was re-analysed from, if any */
+  sourceRunId?: string
+}
+
+export interface Run<R = unknown> extends RunMeta {
+  result?: R
+}
+
+export type Sentiment = 'positive' | 'neutral' | 'negative'
+
+// ── Google Reviews ───────────────────────────────────────────
+export interface Review {
+  author: string
+  rating: number
+  date: string
+  text: string
+  place?: string
+  url?: string
+  sentiment: Sentiment
+  themes: string[]
+}
+
+export interface ReviewsResult {
+  query: string
+  location: string
+  totalReviews: number
+  placesCount: number
+  averageRating: number
+  ratingDistribution: { stars: number; count: number; pct: number }[]
+  sentiment: { positive: number; neutral: number; negative: number }
+  executiveSummary: string
+  topPros: string[]
+  topCons: string[]
+  keyThemes: { theme: string; mentions: number; sentiment: Sentiment }[]
+  pitchAngles: { angle: string; supporting: string; quote?: string }[]
+  notableQuotes: { text: string; rating: number; author?: string }[]
+  reviews: Review[]
+  rawCount: number
+}
+
+// ── Google Search ────────────────────────────────────────────
+export interface SerpResult {
+  title: string
+  url: string
+  description: string
+  position: number
+  type: 'organic' | 'paid'
+  domain: string
+  page: number
+}
+
+export interface SearchResult {
+  query: string
+  location: string
+  totalResults: number
+  organicResults: number
+  paidResults: number
+  insights: {
+    executiveSummary: string
+    searchIntent: string
+    dominantThemes: { theme: string; count: number; sentiment: Sentiment }[]
+    topDomains: { domain: string; count: number; type: string }[]
+    contentGaps: string[]
+    positioningAngles: { angle: string; supporting: string; evidence?: string }[]
+    keyTakeaways: string[]
+    competitorInsights: string[]
+  }
+  results: SerpResult[]
+}
+
+// ── Social landscape (TikTok + Instagram) ────────────────────
+export interface SocialItem {
+  id: string
+  url: string
+  caption: string
+  author: string
+  authorName: string
+  authorFollowers: number
+  /** TikTok: video. Instagram: image | video | carousel */
+  format: string
+  duration?: number
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  hashtags: string[]
+  music?: string
+  location?: string
+  createdAt: string
+  thumbnail?: string
+  /** Caption, hashtags or location name the selected country */
+  local: boolean
+  /** Caption names another market and not this one */
+  otherMarket: boolean
+  /** Caption is mostly non-Latin script */
+  nonLatin: boolean
+  /** For keyword queries: query appears in caption or hashtags */
+  relevant: boolean
+}
+
+export interface SocialInsight {
+  summary: string
+  topContentThemes: string[]
+  hookPatterns: string[]
+  bestPostingPractices: string[]
+  contentGaps: string[]
+  creatorLandscape: string
+  engagementObservations: string[]
+  recommendedAngles: { angle: string; rationale: string }[]
+}
+
+export interface LandscapeResult {
+  platform: 'tiktok' | 'instagram'
+  query: string
+  queryType: 'hashtag' | 'profile' | 'keyword'
+  country: string
+  /** Every item the scraper returned, with filter flags. Filters apply in the UI. */
+  items: SocialItem[]
+  /** Items the AI analysis was based on */
+  analysedIds: string[]
+  filtersUsed: SocialFilters
+  insights: SocialInsight
+}
+
+export interface SocialFilters {
+  hideOtherMarkets: boolean
+  latinOnly: boolean
+  localOnly: boolean
+}
+
+// ── Social profile deep-dive (TikTok + Instagram) ────────────
+export interface ProfilePost {
+  id: string
+  url: string
+  caption: string
+  format: string
+  date: string
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  hashtags: string[]
+  thumbnail?: string
+  videoUrl?: string
+  engagementScore: number
+  captionTranslated?: string
+  summary?: string
+}
+
+export interface ProfileReport {
+  profileSnapshot: { handle: string; niche: string; overallTone: string; aestheticSummary: string }
+  contentPillars: { name: string; description: string; frequency: string; count: number; topPost: string; strategicPurpose: string }[]
+  hookAnalysis: { dominantHookTypes: string[]; hookStrength: 'strong' | 'moderate' | 'weak'; bestHookExample: string; weaknesses: string[]; recommendation: string }
+  copyStrategy: { avgCaptionLength: string; writingStyle: string; ctaUsage: string; emojiUsage: string; hashtagStrategy: string; copyStrengths: string[]; copyGaps: string[] }
+  engagementPatterns: { bestPerformingFormat: string; bestPerformingPillar: string; engagementInsight: string }
+  creativeOpportunities: { opportunity: string; rationale: string; howTo: string }[]
+  paidAdPotential: { topOrganicToTest: string; suggestedAdFormats: string[]; audienceSignals: string; creativeAngle: string }
+  strategistVerdict: string
+}
+
+export interface ProfileResult {
+  platform: 'tiktok' | 'instagram'
+  handle: string
+  displayName?: string
+  followers?: number
+  posts: ProfilePost[]
+  stats: { postsAnalysed: number; avgViews: number; avgLikes: number; avgComments: number; avgShares: number; formats: { format: string; count: number }[] }
+  topIds: string[]
+  worstIds: string[]
+  report: ProfileReport
+  dataNote?: string
+}
+
+// ── Competitor ads ───────────────────────────────────────────
+export interface MetaAd {
+  id: string
+  pageId: string
+  pageName: string
+  pageLogo?: string
+  isActive: boolean
+  startDate?: string
+  endDate?: string
+  daysRunning?: number
+  format: 'image' | 'video' | 'carousel'
+  platforms: string[]
+  headline: string
+  body: string
+  cta: string
+  linkUrl?: string
+  imageUrl?: string
+  videoUrl?: string
+  libraryUrl?: string
+  variantCount: number
+  dateRange?: string
+  roast?: { score: number; blurb: string }
+}
+
+export interface StrategySection {
+  headline: string
+  summary: string
+  adRefs?: number[]
+}
+
+export interface MetaBrandResult {
+  pageId: string
+  pageName: string
+  country: string
+  rawCount: number
+  ads: MetaAd[]
+  themes: { label: string; hits: number }[]
+  summary: StrategySection[]
+}
+
+export interface MetaPageSummary {
+  pageId: string
+  pageName: string
+  pageLogo?: string
+  categories: string[]
+  likes: number
+  adCount: number
+  activeCount: number
+  formats: Record<string, number>
+  platforms: string[]
+}
+
+export interface MetaCategoryResult {
+  keyword: string
+  country: string
+  rawCount: number
+  pages: MetaPageSummary[]
+  /** Example ads referenced by index from the analysis */
+  samples: MetaAd[]
+  sections: StrategySection[]
+}
+
+export interface GoogleAd {
+  creativeId: string
+  advertiserId: string
+  advertiserName: string
+  format: string
+  headline: string
+  description: string
+  cta: string
+  previewUrl?: string
+  libraryUrl?: string
+  firstShown?: string
+  lastShown?: string
+  servedDays: number
+  impressions?: { lowerBound?: number; upperBound?: number } | null
+  regions: string[]
+  surfaces: string[]
+  isActive: boolean
+}
+
+export interface GoogleAdsResult {
+  advertiserId: string
+  advertiserName: string
+  country: string
+  ads: GoogleAd[]
+  sections: StrategySection[]
+}
+
+export interface PageLookupResult {
+  pages: MetaPageSummary[]
+}
+
+export interface AdvertiserLookupResult {
+  advertisers: { advertiserId: string; advertiserName: string; adCount: number; formats: Record<string, number>; surfaces: string[] }[]
+}

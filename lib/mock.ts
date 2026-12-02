@@ -1,0 +1,283 @@
+// Demo data for USE_MOCK=true: lets the UI be tested end to end without Apify or Claude credit.
+import type { JobContext } from './runner'
+import type {
+  AdvertiserLookupResult, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, MetaPageSummary,
+  ProfileResult, ReviewsResult, SearchResult, SerpResult, SocialInsight, SocialItem,
+} from './types'
+
+export const isMock = () => process.env.USE_MOCK === 'true'
+
+let seed = 7
+const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]
+const between = (lo: number, hi: number) => Math.round(lo + rnd() * (hi - lo))
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+async function fakeProgress(ctx: JobContext | undefined, scrape: string, analyse: string) {
+  if (!ctx) return
+  ctx.phase(scrape, 15); await wait(900)
+  ctx.phase(scrape, 45); await wait(900)
+  ctx.phase(analyse, 70); await wait(1200)
+  ctx.phase(analyse, 92); await wait(500)
+}
+
+// ── Reviews ──────────────────────────────────────────────────
+const PLACES = ['Lumière Aesthetics', 'The Skin Studio', 'Orchard Laser Clinic', 'Radiance Medical', 'Glow Atelier', 'Novena Skin Centre']
+const REVIEW_TEXTS: [number, string, string[]][] = [
+  [5, 'Dr Tan explained every step and the results after two weeks were noticeable. Pain was manageable with the numbing cream.', ['Results', 'Doctor expertise', 'Pain']],
+  [5, 'Very clean clinic, staff were warm and never pushy about packages. Booking was easy on WhatsApp.', ['Staff', 'No hard selling', 'Booking']],
+  [4, 'Good results but the price is on the higher side compared to other clinics in town. Worth it for the doctor though.', ['Price', 'Results', 'Doctor expertise']],
+  [2, 'Waited 45 minutes past my appointment time and the consult felt rushed. Results were okay.', ['Wait time', 'Consult quality']],
+  [5, 'I was nervous about the pain but it was much better than expected. Skin looks tighter and my friends noticed.', ['Pain', 'Results']],
+  [3, 'Treatment was fine but they kept recommending add-ons. Felt a bit like a sales pitch.', ['No hard selling', 'Price']],
+  [5, 'Honest doctor who told me I did not need the more expensive option. Will be back.', ['Doctor expertise', 'No hard selling']],
+  [1, 'Bruising lasted a week and follow-up care was poor. Nobody called to check on me.', ['Aftercare', 'Pain']],
+  [4, 'Results are subtle but natural. I appreciated the before and after photos they took.', ['Results', 'Consult quality']],
+  [5, 'Transparent pricing, no hidden charges, and the aftercare instructions were very clear.', ['Price', 'Aftercare']],
+]
+
+export async function mockReviewsResult(input: { query: string; location: string }, ctx?: JobContext) {
+  await fakeProgress(ctx, 'Scraping Google Maps reviews', 'Analysing reviews with Claude')
+  seed = 11
+  const reviews = Array.from({ length: 48 }, (_, i) => {
+    const [rating, text, themes] = REVIEW_TEXTS[i % REVIEW_TEXTS.length]
+    return {
+      author: pick(['Rachel L.', 'Wei Ming', 'Priya S.', 'Jason T.', 'Hui Min', 'Sarah K.', 'Daniel O.', 'Mei Ling']),
+      rating, text, themes,
+      date: `2026-${String(between(1, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
+      place: PLACES[i % PLACES.length],
+      url: 'https://maps.google.com',
+      sentiment: (rating >= 4 ? 'positive' : rating <= 2 ? 'negative' : 'neutral') as 'positive' | 'neutral' | 'negative',
+    }
+  })
+  const counts = [1, 2, 3, 4, 5].map(s => reviews.filter(r => r.rating === s).length)
+  const result: ReviewsResult = {
+    query: input.query, location: input.location, totalReviews: reviews.length, placesCount: PLACES.length,
+    averageRating: Math.round((reviews.reduce((s, r) => s + r.rating, 0) / reviews.length) * 10) / 10,
+    ratingDistribution: [5, 4, 3, 2, 1].map(stars => ({ stars, count: counts[stars - 1], pct: Math.round((counts[stars - 1] / reviews.length) * 100) })),
+    sentiment: { positive: 68, neutral: 14, negative: 18 },
+    executiveSummary: `Patients searching for ${input.query} in ${input.location} reward clinics where the doctor explains the process honestly and results look natural. The biggest drivers of negative reviews are long waits, add-on upselling and weak aftercare, not the treatment outcome itself.`,
+    topPros: ['Doctor explains every step', 'Natural-looking results', 'Pain better than expected', 'Clean, calm clinic', 'Transparent pricing', 'Easy WhatsApp booking'],
+    topCons: ['Long waits past appointment time', 'Pushy add-on recommendations', 'Rushed consultations', 'Poor follow-up after bruising', 'Higher price than competitors', 'Results slower than expected'],
+    keyThemes: [
+      { theme: 'Results', mentions: 19, sentiment: 'positive' }, { theme: 'Doctor expertise', mentions: 14, sentiment: 'positive' },
+      { theme: 'Pain', mentions: 11, sentiment: 'neutral' }, { theme: 'No hard selling', mentions: 10, sentiment: 'neutral' },
+      { theme: 'Price', mentions: 9, sentiment: 'neutral' }, { theme: 'Wait time', mentions: 5, sentiment: 'negative' },
+      { theme: 'Aftercare', mentions: 8, sentiment: 'negative' }, { theme: 'Staff', mentions: 5, sentiment: 'positive' },
+    ],
+    pitchAngles: [
+      { angle: 'Lead with an honest doctor, not a package', supporting: 'The most enthusiastic reviews mention a doctor who talked them out of the expensive option.', quote: 'Honest doctor who told me I did not need the more expensive option.' },
+      { angle: 'Name the pain objection and answer it', supporting: 'Pain is the most common fear in reviews, and most patients say it was better than expected.', quote: 'It was much better than expected.' },
+      { angle: 'Own aftercare as a differentiator', supporting: 'Every 1-star review is about what happened after the treatment. A follow-up call is cheap proof.' },
+      { angle: 'Show natural results with real photos', supporting: 'Reviewers value subtle, natural results and before/after documentation.' },
+    ],
+    notableQuotes: [
+      { text: 'Honest doctor who told me I did not need the more expensive option. Will be back.', rating: 5, author: 'Priya S.' },
+      { text: 'I was nervous about the pain but it was much better than expected.', rating: 5, author: 'Hui Min' },
+      { text: 'Bruising lasted a week and follow-up care was poor. Nobody called to check on me.', rating: 1, author: 'Jason T.' },
+      { text: 'Treatment was fine but they kept recommending add-ons.', rating: 3, author: 'Sarah K.' },
+      { text: 'Transparent pricing, no hidden charges, and the aftercare instructions were very clear.', rating: 5, author: 'Mei Ling' },
+      { text: 'Waited 45 minutes past my appointment time and the consult felt rushed.', rating: 2, author: 'Daniel O.' },
+    ],
+    reviews, rawCount: 63,
+  }
+  return { result, headline: `${reviews.length} reviews · ${result.averageRating.toFixed(1)} avg · 68% positive` }
+}
+
+// ── Search ───────────────────────────────────────────────────
+export async function mockSearchResult(input: { query: string; location: string }, ctx?: JobContext) {
+  await fakeProgress(ctx, 'Scraping Google results', 'Mapping results with Claude')
+  const domains = ['healthline.com', 'lumiere-aesthetics.sg', 'reddit.com', 'skinstudio.sg', 'straitstimes.com', 'radiance.com.sg', 'youtube.com', 'dermnetnz.org']
+  const results: SerpResult[] = Array.from({ length: 30 }, (_, i) => {
+    const domain = domains[i % domains.length]
+    return {
+      title: [`${input.query}: cost, results and recovery`, `Is ${input.query} worth it? Honest review`, `${input.query} ${input.location} | Book a consult`, `What to expect from ${input.query}`][i % 4],
+      url: `https://${domain}/${input.query.replace(/\s+/g, '-')}-${i}`,
+      description: 'Learn about price ranges, how many sessions you need, side effects and how long results last. Doctor-reviewed guide.',
+      position: (i % 10) + 1, type: i % 11 === 3 ? 'paid' : 'organic', domain, page: Math.floor(i / 10) + 1,
+    }
+  })
+  const result: SearchResult = {
+    query: input.query, location: input.location, totalResults: results.length,
+    organicResults: results.filter(r => r.type === 'organic').length, paidResults: results.filter(r => r.type === 'paid').length,
+    insights: {
+      executiveSummary: `Page one for "${input.query}" is split between clinic service pages and health publishers. Clinics compete on price-led titles, while publishers win the informational queries about pain, sessions and longevity.`,
+      searchIntent: 'Mostly research intent: people comparing cost and whether results justify it before booking.',
+      dominantThemes: [
+        { theme: 'Price', count: 11, sentiment: 'neutral' }, { theme: 'Results and longevity', count: 9, sentiment: 'positive' },
+        { theme: 'Pain and downtime', count: 6, sentiment: 'negative' }, { theme: 'Doctor credentials', count: 4, sentiment: 'positive' },
+      ],
+      topDomains: [
+        { domain: 'healthline.com', count: 4, type: 'publisher' }, { domain: 'lumiere-aesthetics.sg', count: 4, type: 'clinic' },
+        { domain: 'reddit.com', count: 4, type: 'forum' }, { domain: 'skinstudio.sg', count: 4, type: 'clinic' },
+      ],
+      contentGaps: ['No clinic shows a transparent per-session price table', 'No local patient video testimonials rank', 'Nobody compares this treatment with its main alternative', 'Recovery timelines are vague everywhere'],
+      positioningAngles: [
+        { angle: 'The transparent-price clinic', supporting: 'Every clinic title says "affordable" but none show prices. A price table would stand out.', evidence: 'lumiere-aesthetics.sg, skinstudio.sg' },
+        { angle: 'Answer the Reddit questions on your own site', supporting: 'Reddit threads rank because people want unfiltered answers about pain and longevity.' },
+        { angle: 'Day-by-day recovery guide', supporting: 'Downtime questions are answered by overseas publishers, not local clinics.' },
+      ],
+      keyTakeaways: ['Clinic pages win commercial queries, publishers win informational ones', 'Two Reddit threads rank on page one', 'Only one advertiser bids on the exact term', 'Titles lean heavily on "affordable"', 'No video results on page one', 'Local news coverage is outdated'],
+      competitorInsights: ['Lumière ranks with a long FAQ page', 'Skin Studio wins with location-specific titles', 'Healthline dominates "what to expect" content', 'Reddit outranks most clinics for "worth it" queries'],
+    },
+    results,
+  }
+  return { result, headline: `${result.organicResults} organic · ${result.paidResults} paid · ${domains.length} domains` }
+}
+
+// ── Social ───────────────────────────────────────────────────
+const CAPTIONS = [
+  'POV: you finally tried {q} and the results are unreal #singapore #sgbeauty #{t}',
+  '3 things nobody tells you before {q} ✨ #{t} #skincare #sg',
+  'Day 1 vs Day 14 of {q}. Swipe for the before and after #{t} #glowup',
+  'Doctor explains: is {q} painful? #{t} #askthedoctor #singapore',
+  'My honest {q} experience in Kuala Lumpur #malaysia #{t}',
+  'Price breakdown: how much I paid for {q} #{t} #sgdeals',
+  '{q} 后的效果真的很好，推荐给大家 #{t}',
+  'Get ready with me for my {q} appointment #{t} #grwm',
+  'Stop wasting money on the wrong treatment, watch this first #{t} #skintips',
+]
+
+export function mockLandscapeItems(platform: 'tiktok' | 'instagram', query: string): Omit<SocialItem, 'local' | 'otherMarket' | 'nonLatin' | 'relevant'>[] {
+  seed = platform === 'tiktok' ? 21 : 33
+  const q = query.replace(/^[#@]/, '')
+  const t = q.replace(/\s+/g, '').toLowerCase()
+  return Array.from({ length: platform === 'tiktok' ? 64 : 42 }, (_, i) => {
+    const views = platform === 'tiktok' ? between(2_000, 1_800_000) : rnd() > 0.5 ? between(1_000, 300_000) : 0
+    const likes = Math.round((views || between(2000, 40000)) * (0.02 + rnd() * 0.08))
+    return {
+      id: `${platform}-${i}`,
+      url: platform === 'tiktok' ? `https://www.tiktok.com/@creator${i}/video/${7000000 + i}` : `https://www.instagram.com/p/MOCK${i}/`,
+      caption: CAPTIONS[i % CAPTIONS.length].replace('{q}', q).replace(/\{t\}/g, t),
+      author: pick(['glowwithmel', 'drsarahskin', 'sgbeautydiary', 'lumiere.sg', 'klskinclub', 'theskinlab', 'honestbeautysg']),
+      authorName: '',
+      authorFollowers: platform === 'tiktok' ? between(1_000, 500_000) : 0,
+      format: platform === 'tiktok' ? 'video' : pick(['image', 'video', 'carousel']),
+      duration: platform === 'tiktok' ? between(8, 95) : undefined,
+      views, likes,
+      comments: Math.round(likes * (0.01 + rnd() * 0.05)),
+      shares: platform === 'tiktok' ? Math.round(likes * rnd() * 0.1) : 0,
+      hashtags: [t, ...(CAPTIONS[i % CAPTIONS.length].match(/#(\w+)/g) || []).map(h => h.slice(1)).filter(h => h !== '{t}' && h !== t)],
+      music: platform === 'tiktok' ? pick(['original sound', 'Espresso - Sabrina Carpenter', 'APT. - ROSÉ']) : undefined,
+      createdAt: `2026-${String(between(6, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
+    }
+  })
+}
+
+export function mockSocialInsight(query: string): SocialInsight {
+  return {
+    summary: `Educational, doctor-led content about ${query} outperforms glossy clinic promos. Before/after reveals and "what nobody tells you" hooks drive the highest view counts, and price transparency posts get the most comments.`,
+    topContentThemes: ['Before/after reveals', 'Doctor Q&A', 'Price breakdowns', 'Honest first-person reviews', 'Myth-busting', 'GRWM for appointments'],
+    hookPatterns: ['"POV: you finally tried..."', '"3 things nobody tells you..."', '"Is it painful?" asked on screen in the first second', '"Stop wasting money on..."', 'Day 1 vs Day 14 split screen'],
+    bestPostingPractices: ['Top videos run 15-35 seconds', 'Two or three niche hashtags beat long hashtag lists', 'Trending sounds help reach but original voiceover drives saves', 'Captions that ask a question get 2x comments'],
+    contentGaps: ['Recovery day-by-day vlogs', 'Comparisons with alternative treatments', 'Patient stories from men', 'Clear price ranges from clinics themselves'],
+    creatorLandscape: 'Mostly beauty creators and a handful of doctors; clinics post but rarely reach the top 25.',
+    engagementObservations: ['Comments spike when price is mentioned', 'Doctor-on-camera posts get the most shares', 'Glossy brand edits get views but low saves', 'Local signals (SG slang, places) lift comments'],
+    recommendedAngles: [
+      { angle: '"What I paid" honest breakdown', rationale: 'Price posts drive the most comments and no clinic owns this format.' },
+      { angle: 'Doctor answers the top 3 fears', rationale: 'Doctor-on-camera content is the most shared and builds trust.' },
+      { angle: '14-day recovery diary', rationale: 'Downtime is a common question and nobody documents it day by day.' },
+      { angle: 'Myth vs fact in 20 seconds', rationale: 'Short myth-busting clips sit among the highest ER videos.' },
+    ],
+  }
+}
+
+export async function mockProfileResult(platform: 'tiktok' | 'instagram', handle: string, ctx?: JobContext) {
+  await fakeProgress(ctx, `Scraping @${handle}`, 'Analysing posts with Claude')
+  seed = 5
+  const posts = Array.from({ length: 30 }, (_, i) => {
+    const views = platform === 'tiktok' ? between(3000, 400000) : 0
+    const likes = between(150, 12000)
+    const comments = between(5, 400)
+    const shares = platform === 'tiktok' ? between(0, 900) : 0
+    return {
+      id: `p${i}`, url: '#', caption: CAPTIONS[i % CAPTIONS.length].replace('{q}', 'our signature facial').replace(/\{t\}/g, 'skincare'),
+      format: platform === 'tiktok' ? 'video' : pick(['reel', 'carousel', 'image']), date: `2026-${String(between(7, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
+      views, likes, comments, shares, hashtags: ['skincare', 'singapore', 'facial'], engagementScore: likes + comments * 3 + shares * 2,
+      summary: 'A short clip showing the treatment room and the result, voiced by the clinic doctor.',
+    }
+  })
+  const sorted = [...posts].sort((a, b) => b.engagementScore - a.engagementScore)
+  const n = posts.length
+  const avg = (k: 'views' | 'likes' | 'comments' | 'shares') => Math.round(posts.reduce((s, p) => s + p[k], 0) / n)
+  const result: ProfileResult = {
+    platform, handle, displayName: 'Demo Clinic', followers: platform === 'tiktok' ? 48200 : undefined, posts,
+    stats: { postsAnalysed: n, avgViews: avg('views'), avgLikes: avg('likes'), avgComments: avg('comments'), avgShares: avg('shares'), formats: [{ format: posts[0].format, count: n }] },
+    topIds: sorted.slice(0, 3).map(p => p.id), worstIds: sorted.slice(-3).reverse().map(p => p.id),
+    report: {
+      profileSnapshot: { handle: `@${handle}`, niche: 'Aesthetic clinic, non-invasive skin treatments', overallTone: 'Warm, clinical', aestheticSummary: 'Clean white treatment rooms and soft daylight. Consistent but rarely shows faces.' },
+      contentPillars: [
+        { name: 'Treatment explainers', description: 'Doctor walks through a procedure', frequency: '9 of 30 posts', count: 9, topPost: 'Is it painful? doctor answers', strategicPurpose: 'Builds trust and handles objections' },
+        { name: 'Before / after', description: 'Results reveals', frequency: '7 of 30 posts', count: 7, topPost: 'Day 1 vs Day 14 reveal', strategicPurpose: 'Proof of outcome' },
+        { name: 'Promotions', description: 'Monthly offers', frequency: '6 of 30 posts', count: 6, topPost: 'November bundle', strategicPurpose: 'Drives bookings' },
+        { name: 'Behind the scenes', description: 'Team and clinic life', frequency: '5 of 30 posts', count: 5, topPost: 'Meet the nurses', strategicPurpose: 'Humanises the brand' },
+        { name: 'Trends', description: 'Trending sounds and memes', frequency: '3 of 30 posts', count: 3, topPost: 'GRWM for an appointment', strategicPurpose: 'Reach' },
+      ],
+      hookAnalysis: { dominantHookTypes: ['Question', 'POV', 'Result-first'], hookStrength: 'moderate', bestHookExample: '"Is it painful? Let our doctor answer."', weaknesses: ['Promo posts open on the logo', 'First second is often silent'], recommendation: 'Open on the patient question or the result, never the logo.' },
+      copyStrategy: { avgCaptionLength: 'Short', writingStyle: 'Friendly and clinical', ctaUsage: 'Book via link in bio on most posts', emojiUsage: 'Moderate', hashtagStrategy: '3-5 niche tags', copyStrengths: ['Clear CTAs', 'Plain language'], copyGaps: ['No prices', 'Rarely asks a question'] },
+      engagementPatterns: { bestPerformingFormat: 'Doctor-on-camera video', bestPerformingPillar: 'Treatment explainers', engagementInsight: 'The audience responds to the doctor answering fears. Promotions get reach but few comments.' },
+      creativeOpportunities: [
+        { opportunity: 'Price transparency series', rationale: 'Price questions dominate comments', howTo: 'One 20s video per treatment with a range and what changes the price.' },
+        { opportunity: 'Patient voice', rationale: 'No patient testimonials in the last 30 posts', howTo: 'Short selfie clips from consenting patients at day 14.' },
+        { opportunity: 'Myth vs fact', rationale: 'Explainers win but run long', howTo: '15s split-screen myth/fact format.' },
+      ],
+      paidAdPotential: { topOrganicToTest: '"Is it painful?" doctor explainer', suggestedAdFormats: ['9:16 video', 'Carousel with before/after'], audienceSignals: 'Women 25-40 researching first treatment', creativeAngle: 'Honest doctor answers your biggest fear' },
+      strategistVerdict: 'The doctor is the strongest asset on this account and should front more content. Promotions are over-weighted for the engagement they return. The single fix: open every video on the patient question, not the brand.',
+    },
+  }
+  return { result, headline: `${n} posts · hooks moderate` }
+}
+
+// ── Ads ──────────────────────────────────────────────────────
+function mockMetaAds(n: number, pages: string[]): MetaAd[] {
+  seed = 3
+  const heads = ['Glow in 14 days, guaranteed', 'Free consult this week only', 'Doctor-led skin treatments', 'Rated 4.9 by 2,000 patients', 'New: non-invasive lifting', 'Book your first session at $88']
+  return Array.from({ length: n }, (_, i) => {
+    const active = rnd() > 0.35
+    const days = between(2, 120)
+    return {
+      id: `ad${i}`, pageId: String(1000 + (i % pages.length)), pageName: pages[i % pages.length], isActive: active,
+      startDate: new Date(Date.now() - days * 86_400_000).toISOString(), daysRunning: days,
+      format: pick(['image', 'video', 'carousel'] as const), platforms: pick([['FACEBOOK', 'INSTAGRAM'], ['INSTAGRAM'], ['FACEBOOK', 'INSTAGRAM', 'MESSENGER']]),
+      headline: heads[i % heads.length], body: 'Real results, no hard selling. Our doctors tailor every plan to your skin. Limited slots this month, book now.',
+      cta: pick(['Book now', 'Learn more', 'Send message', 'Sign up']), libraryUrl: 'https://www.facebook.com/ads/library/', variantCount: between(1, 4),
+    }
+  })
+}
+
+export function mockAdsResult(kind: 'pages' | 'advertisers' | 'brand' | 'category' | 'google', input?: Record<string, unknown>, ctx?: JobContext): unknown {
+  const pages: MetaPageSummary[] = ['Lumière Aesthetics', 'The Skin Studio', 'Radiance Medical'].map((p, i) => ({
+    pageId: String(1000 + i), pageName: p, categories: ['Medical & health'], likes: 12000 - i * 3000, adCount: 12 - i * 3, activeCount: 8 - i * 2, formats: { image: 6, video: 4 }, platforms: ['FACEBOOK', 'INSTAGRAM'],
+  }))
+  if (kind === 'pages') return pages
+  if (kind === 'advertisers') {
+    return { advertisers: [{ advertiserId: 'AR123', advertiserName: 'Lumiere Aesthetics Pte Ltd', adCount: 24, formats: { TEXT: 18, IMAGE: 6 }, surfaces: ['SEARCH', 'YOUTUBE'] }] } satisfies AdvertiserLookupResult
+  }
+  return (async () => {
+    await fakeProgress(ctx, 'Pulling ads', 'Analysing with Claude')
+    const sections = [
+      { headline: 'Price-led offers dominate the feed', summary: 'Most ads lead with an entry price or a free consult. Very few explain why the clinic is different, so the offers blur together.', adRefs: [0, 1, 5] },
+      { headline: 'Static images, weak first lines', summary: 'Image ads outnumber video two to one, and the copy opens with the brand name. Nothing stops the scroll.', adRefs: [2, 3] },
+      { headline: 'Nobody owns honest doctor advice', summary: 'No competitor uses the doctor as the face of the ad. A doctor-to-camera video answering one fear would stand out immediately.', adRefs: [4] },
+    ]
+    if (kind === 'brand') {
+      const ads = mockMetaAds(14, [String(input?.pageName || 'Lumière Aesthetics')])
+      ads.forEach((a, i) => (a.roast = { score: [8, 6, 4, 7, 9, 5, 3][i % 7], blurb: 'Leads with a price hook and a clear offer. Strong for conversion but the creative looks like every other clinic.' }))
+      const result: MetaBrandResult = { pageId: String(input?.pageId || '1000'), pageName: String(input?.pageName || 'Lumière Aesthetics'), country: String(input?.country || 'SG'), rawCount: 20, ads, themes: [{ label: 'Discount / price', hits: 5 }, { label: 'Expert / credibility', hits: 3 }, { label: 'Urgency', hits: 2 }], summary: sections.map(({ headline, summary }) => ({ headline, summary })) }
+      return { result, headline: `${ads.length} unique ads · ${ads.filter(a => a.isActive).length} active · ROAST avg 6.0` }
+    }
+    if (kind === 'category') {
+      const samples = mockMetaAds(9, pages.map(p => p.pageName))
+      const result: MetaCategoryResult = { keyword: String(input?.keyword || 'ultherapy'), country: String(input?.country || 'SG'), rawCount: 64, pages, samples, sections }
+      return { result, headline: `64 ads · ${pages.length} advertisers · 41 active` }
+    }
+    const ads = Array.from({ length: 12 }, (_, i) => ({
+      creativeId: `CR${i}`, advertiserId: 'AR123', advertiserName: String(input?.advertiserName || 'Lumiere Aesthetics Pte Ltd'), format: i % 3 ? 'TEXT' : 'IMAGE',
+      headline: ['Ultherapy Singapore | From $888', 'Doctor-Led Skin Tightening', 'Book a Free Consult Today'][i % 3], description: 'MOH-licensed doctors. Natural results with no downtime. Book online in 60 seconds.',
+      cta: 'Book now', servedDays: 10 + i * 7, impressions: { lowerBound: 1000 * (i + 1), upperBound: 5000 * (i + 1) }, regions: ['SG'], surfaces: i % 2 ? ['SEARCH'] : ['SEARCH', 'YOUTUBE'],
+      isActive: i % 4 !== 0, firstShown: '2026-06-01', lastShown: '2026-11-28',
+    }))
+    const result: GoogleAdsResult = { advertiserId: 'AR123', advertiserName: ads[0].advertiserName, country: String(input?.country || 'SG'), ads, sections: sections.map(({ headline, summary }) => ({ headline, summary })) }
+    return { result, headline: `${ads.length} ads · 9 active in last 30d · 2 surfaces` }
+  })()
+}
