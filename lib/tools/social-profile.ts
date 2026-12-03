@@ -196,7 +196,7 @@ for (const platform of ['tiktok', 'instagram'] as const) {
       return { handle, context: String(raw.context ?? '').trim() }
     },
     label: i => `@${i.handle}`,
-    sub: () => 'Profile deep-dive',
+    sub: () => '',
     cacheKey: i => `${i.handle.toLowerCase()}|${i.context}`,
     run: async (input, ctx) => {
       if (isMock()) return mockProfileResult(platform, input.handle, ctx)

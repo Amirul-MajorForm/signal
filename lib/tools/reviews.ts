@@ -2,8 +2,8 @@
 // Ported from google-reviews (Review Scraper).
 import { z } from 'zod'
 import { runActor, ScrapeError } from '../apify'
-import { askJson, clean, contextBlock } from '../claude'
-import { registerJob } from '../runner'
+import { askJson, clean, contextBlock, FAST_MODEL } from '../claude'
+import { NotApplicableError, registerJob } from '../runner'
 import { isMock, mockReviewsResult } from '../mock'
 import type { Review, ReviewsResult } from '../types'
 
@@ -14,9 +14,11 @@ interface Input extends Record<string, unknown> {
   places: number
   /** Brand report: reviews OF this business, not reviews that mention a keyword */
   brandMode: boolean
+  /** Brand mode: the brand's website, to help decide which Maps places are really theirs */
+  website: string
 }
 
-interface RawReview { author: string; rating: number; date: string; text: string; place?: string; url?: string }
+interface RawReview { author: string; rating: number; date: string; text: string; place?: string; url?: string; category?: string; address?: string }
 
 const Insights = z.object({
   executiveSummary: z.string().describe('2-3 sentences on what customers say overall'),
@@ -46,6 +48,8 @@ function mapReview(item: Record<string, unknown>): RawReview {
     text: String(pick(item, ['content', 'text', 'review_text', 'reviewText', 'snippet', 'body']) ?? ''),
     place: (String(pick(item, ['place_name', 'placeName', 'placeTitle', 'title', 'businessName']) ?? '') || undefined),
     url: rawUrl.startsWith('http') ? rawUrl : undefined,
+    category: (String(pick(item, ['place_category', 'placeCategory', 'category', 'categoryName', 'type']) ?? '') || undefined),
+    address: (String(pick(item, ['place_address', 'placeAddress', 'address', 'location']) ?? '') || undefined),
   }
 }
 
@@ -61,11 +65,12 @@ registerJob<Input, ReviewsResult>({
       context: String(raw.context ?? '').trim(),
       places: Math.min(40, Math.max(3, Number(raw.places) || 20)),
       brandMode: raw.brandMode === true,
+      website: String(raw.website ?? '').trim(),
     }
   },
   label: i => i.query,
   sub: i => (i.brandMode ? `${i.location} · brand locations` : `${i.location} · ${i.places} places`),
-  cacheKey: i => `${i.query.toLowerCase()}|${i.location.toLowerCase()}|${i.places}|${i.context}|${i.brandMode ? 'brand' : 'kw'}`,
+  cacheKey: i => `${i.query.toLowerCase()}|${i.location.toLowerCase()}|${i.places}|${i.context}|${i.brandMode ? `brand:${i.website}` : 'kw'}`,
   run: async (input, ctx) => {
     if (isMock()) return mockReviewsResult(input, ctx)
     let raw: RawReview[]
@@ -89,12 +94,9 @@ registerJob<Input, ReviewsResult>({
         { timeoutMs: 180_000, label: 'Google reviews scraper', onTick: f => ctx.phase('Scraping Google Maps reviews', 8 + f * 52) },
       )
       raw = items.map(mapReview)
-      if (input.brandMode) {
-        // Maps search can return nearby competitors; keep places whose name matches the brand when enough do.
-        const words = input.query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(w => w.length > 2)
-        const norm = (s?: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        const own = raw.filter(r => words.some(w => norm(r.place).includes(w)))
-        if (own.length >= 5) raw = own
+      if (input.brandMode && raw.length) {
+        ctx.phase('Checking which places belong to the brand', 58)
+        raw = await keepOwnLocations(input, raw)
       }
       if (!items.length) throw new ScrapeError(`No reviews came back for "${input.query}" in ${input.location}. Try a broader term or a different location.`)
     }
@@ -154,3 +156,42 @@ Extract pitch-ready insights.
     return { result, headline: `${reviews.length} reviews · ${result.averageRating.toFixed(1)} avg · ${insights.sentiment.positive}% positive` }
   },
 })
+
+const PlaceCheck = z.object({
+  places: z.array(z.object({
+    index: z.number(),
+    ownLocation: z.boolean().describe('True only if the brand itself operates this place'),
+    reason: z.string().describe('A few words, e.g. "brand\'s own clinic", "playground it sponsors", "unrelated business"'),
+  })),
+  explanation: z.string().describe('One plain sentence for the user summarising the decision, naming what was found'),
+})
+
+/**
+ * Google Maps returns the nearest name match even when a brand has no physical locations
+ * (e.g. a product brand matching a playground it sponsors). Claude decides which places are really the brand's own.
+ */
+async function keepOwnLocations(input: Input, raw: RawReview[]): Promise<RawReview[]> {
+  const places = [...new Set(raw.map(r => r.place || 'Unknown place'))]
+  const list = places.map((name, i) => {
+    const rs = raw.filter(r => (r.place || 'Unknown place') === name)
+    const meta = [rs[0]?.category, rs[0]?.address].filter(Boolean).join(' | ')
+    return `[${i}] ${clean(name, 120)}${meta ? ` (${clean(meta, 160)})` : ''}, ${rs.length} reviews
+  e.g. "${clean(rs[0]?.text, 220)}"${rs[1] ? `\n  e.g. "${clean(rs[1].text, 220)}"` : ''}`
+  }).join('\n')
+
+  const check = await askJson(
+    PlaceCheck,
+    `We want Google reviews OF the brand "${input.query}"${input.website ? ` (website: ${input.website})` : ''} in ${input.location}.
+${contextBlock(input.context)}
+Google Maps returned these places for the brand name:
+${list}
+
+Decide for each place whether the brand itself operates it: its own store, clinic, outlet, cafe, studio or showroom.
+Mark false for: retailers or cafes that only stock or sell the brand, spaces the brand sponsors or names (e.g. a branded playground or event space), and unrelated businesses with a similar name.
+Many brands (e.g. packaged food and drink, online-only, apps) have no physical locations at all; then every place is false.`,
+    { model: FAST_MODEL, maxTokens: 2000, effort: 'low' },
+  )
+  const own = new Set(check.places.filter(p => p.ownLocation).map(p => places[p.index]).filter(Boolean))
+  if (!own.size) throw new NotApplicableError(check.explanation)
+  return raw.filter(r => own.has(r.place || 'Unknown place'))
+}

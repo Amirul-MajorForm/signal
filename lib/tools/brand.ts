@@ -2,7 +2,7 @@
 // Each tool run is a normal saved run (so the 24h cache applies and "Open run" works).
 import { z } from 'zod'
 import { askJson, clean, contextBlock } from '../claude'
-import { getJob, registerJob, startRun, waitForRun } from '../runner'
+import { getJob, NOT_APPLICABLE, registerJob, startRun, waitForRun } from '../runner'
 import { compact, domainOf } from '../format'
 import { countryName, handleFrom } from '../social'
 import { isMock, mockBrandReport } from '../mock'
@@ -29,8 +29,8 @@ const SOURCE_NAMES: Record<SourceKey, string> = {
 function plan(i: Input): { key: SourceKey; tool: ToolId; mode: string; input?: Record<string, unknown>; skip?: string }[] {
   const market = countryName(i.market)
   return [
-    { key: 'reviews', tool: 'reviews', mode: 'scan', input: { query: i.brand, location: market, places: 5, brandMode: true, context: i.context } },
-    { key: 'search', tool: 'search', mode: 'serp', input: { query: i.brand, location: market, pages: 1, context: i.context } },
+    { key: 'reviews', tool: 'reviews', mode: 'scan', input: { query: i.brand, location: market, places: 5, brandMode: true, website: i.website, context: i.context } },
+    { key: 'search', tool: 'search', mode: 'serp', input: { query: i.brand, location: market, pages: 1, brandMode: true, website: i.website, context: i.context } },
     i.pageId
       ? { key: 'meta', tool: 'ads', mode: 'meta-brand', input: { pageId: i.pageId, pageName: i.brand, country: i.market, context: i.context } }
       : { key: 'meta', tool: 'ads', mode: 'meta-brand', skip: 'no Facebook Page ID given' },
@@ -110,7 +110,8 @@ Quotes: ${r.notableQuotes.slice(0, 6).map(q => `"${clean(q.text, 200)}" (${q.rat
     const r = run.result as SearchResult
     return `Brand-name Google search.${website ? ` Their website: ${domainOf(website)}.` : ''}
 Summary: ${r.insights.executiveSummary}
-Page one: ${r.results.filter(x => x.page === 1).map(x => `${x.type === 'paid' ? 'AD' : `#${x.position}`} ${x.domain}: "${clean(x.title, 90)}"`).join(' | ')}
+Page one: ${r.results.filter(x => x.page === 1).map(x => `${x.type === 'paid' ? 'AD' : `#${x.position}`} ${x.domain}${x.aboutBrand === false ? ' [NOT about this brand]' : ''}: "${clean(x.title, 90)}"`).join(' | ')}
+Results about the brand: ${r.results.filter(x => x.aboutBrand !== false).length} of ${r.results.length}. Ignore results marked NOT about this brand except as noise competing for the name.
 Notes: ${r.insights.competitorInsights.join('; ')}`
   }
   if (key === 'meta') {
@@ -269,6 +270,9 @@ registerJob<Input, BrandReportResult>({
             s.status = 'complete'
             s.detail = t?.detail
             if (t) result.scorecard = [...result.scorecard.filter(x => x.key !== s.key), t.tile]
+          } else if (r.error?.startsWith(NOT_APPLICABLE)) {
+            s.status = 'skipped'
+            s.reason = r.error.slice(NOT_APPLICABLE.length)
           } else {
             s.status = 'error'
             s.reason = r.error || 'failed'

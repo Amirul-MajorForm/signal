@@ -73,11 +73,16 @@ export interface SerpResult {
   type: 'organic' | 'paid'
   domain: string
   page: number
+  /** Brand searches: whether Claude judged this result to be about the brand (unset for keyword searches) */
+  aboutBrand?: boolean
 }
 
 export interface SearchResult {
   query: string
   location: string
+  /** A brand-name search (reputation) rather than a category keyword (landscape) */
+  brandMode?: boolean
+  website?: string
   totalResults: number
   organicResults: number
   paidResults: number

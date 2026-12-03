@@ -7,6 +7,45 @@ import type {
 
 export const isMock = () => process.env.USE_MOCK === 'true'
 
+// Demo thumbnails: soft gradient cards with a hook line, so screenshots look like real content.
+const PALETTES = [['#f6d5c8', '#e8a598'], ['#d9e4f5', '#9db4e0'], ['#f3e6d0', '#d9b88a'], ['#dcefe4', '#93c9aa'], ['#ecdcf3', '#bf9ad6'], ['#f9e3e3', '#e9a1a8'], ['#e2e8f0', '#94a3b8'], ['#fdf0d5', '#f2c46d']]
+const HOOKS = ['Day 1 vs Day 14', 'Is it painful?', 'What I paid', '3 things nobody tells you', 'GRWM: appointment day', 'Doctor explains', 'Myth vs fact', 'Before / after', 'My honest review']
+function esc(t: string) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
+export function demoThumb(i: number, text: string, shape: 'tall' | 'square' | 'wide' = 'tall'): string {
+  const [w, h] = shape === 'tall' ? [400, 500] : shape === 'square' ? [400, 400] : [480, 300]
+  const [a, b] = PALETTES[i % PALETTES.length]
+  const words = text.split(' ')
+  const lines: string[] = []
+  for (const wd of words) {
+    const last = lines[lines.length - 1]
+    if (last && (last + ' ' + wd).length <= 16) lines[lines.length - 1] = last + ' ' + wd
+    else lines.push(wd)
+  }
+  const fs = shape === 'wide' ? 30 : 38
+  const y0 = h / 2 - ((lines.length - 1) * fs * 1.15) / 2
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+<rect width="${w}" height="${h}" fill="url(#g)"/>
+<circle cx="${w * 0.82}" cy="${h * 0.2}" r="${w * 0.28}" fill="#fff" opacity="0.22"/>
+<circle cx="${w * 0.12}" cy="${h * 0.9}" r="${w * 0.22}" fill="#fff" opacity="0.18"/>
+${lines.map((l, k) => `<text x="${w / 2}" y="${y0 + k * fs * 1.15}" text-anchor="middle" dominant-baseline="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="${fs}" fill="#1f2937">${esc(l)}</text>`).join('')}
+</svg>`
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+}
+
+export function demoSearchAd(i: number, title: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300">
+<rect width="480" height="300" fill="#ffffff"/><rect x="0.5" y="0.5" width="479" height="299" fill="none" stroke="#e2e8f0"/>
+<text x="28" y="70" font-family="Arial" font-size="15" fill="#202124" font-weight="700">Sponsored</text>
+<text x="28" y="98" font-family="Arial" font-size="15" fill="#4d5156">lumiere.sg/treatments</text>
+<text x="28" y="140" font-family="Arial" font-size="24" fill="#1a0dab">${esc(title)}</text>
+<text x="28" y="180" font-family="Arial" font-size="15" fill="#4d5156">MOH-licensed doctors. Natural results with</text>
+<text x="28" y="204" font-family="Arial" font-size="15" fill="#4d5156">no downtime. Book online in 60 seconds.</text>
+<rect x="28" y="232" width="${90 + (i % 3) * 10}" height="30" rx="15" fill="#e8f0fe"/><text x="${28 + (90 + (i % 3) * 10) / 2}" y="252" text-anchor="middle" font-family="Arial" font-size="13" fill="#1a73e8">Book now</text>
+</svg>`
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+}
+
 let seed = 7
 const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
 const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]
@@ -85,7 +124,7 @@ export async function mockReviewsResult(input: { query: string; location: string
 }
 
 // ── Search ───────────────────────────────────────────────────
-export async function mockSearchResult(input: { query: string; location: string }, ctx?: JobContext) {
+export async function mockSearchResult(input: { query: string; location: string; brandMode?: boolean; website?: string }, ctx?: JobContext) {
   await fakeProgress(ctx, 'Scraping Google results', 'Mapping results with Claude')
   const domains = ['healthline.com', 'lumiere-aesthetics.sg', 'reddit.com', 'skinstudio.sg', 'straitstimes.com', 'radiance.com.sg', 'youtube.com', 'dermnetnz.org']
   const results: SerpResult[] = Array.from({ length: 30 }, (_, i) => {
@@ -97,8 +136,9 @@ export async function mockSearchResult(input: { query: string; location: string 
       position: (i % 10) + 1, type: i % 11 === 3 ? 'paid' : 'organic', domain, page: Math.floor(i / 10) + 1,
     }
   })
+  if (input.brandMode) results.forEach(r => (r.aboutBrand = !['healthline.com', 'dermnetnz.org', 'youtube.com'].includes(r.domain)))
   const result: SearchResult = {
-    query: input.query, location: input.location, totalResults: results.length,
+    query: input.query, location: input.location, brandMode: input.brandMode || undefined, website: input.website || undefined, totalResults: results.length,
     organicResults: results.filter(r => r.type === 'organic').length, paidResults: results.filter(r => r.type === 'paid').length,
     insights: {
       executiveSummary: `Page one for "${input.query}" is split between clinic service pages and health publishers. Clinics compete on price-led titles, while publishers win the informational queries about pain, sessions and longevity.`,
@@ -160,6 +200,7 @@ export function mockLandscapeItems(platform: 'tiktok' | 'instagram', query: stri
       hashtags: [t, ...(CAPTIONS[i % CAPTIONS.length].match(/#(\w+)/g) || []).map(h => h.slice(1)).filter(h => h !== '{t}' && h !== t)],
       music: platform === 'tiktok' ? pick(['original sound', 'Espresso - Sabrina Carpenter', 'APT. - ROSÉ']) : undefined,
       createdAt: `2026-${String(between(6, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
+      thumbnail: demoThumb(i, HOOKS[i % HOOKS.length], platform === 'tiktok' ? 'tall' : 'square'),
     }
   })
 }
@@ -195,6 +236,7 @@ export async function mockProfileResult(platform: 'tiktok' | 'instagram', handle
       format: platform === 'tiktok' ? 'video' : pick(['reel', 'carousel', 'image']), date: `2026-${String(between(7, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
       views, likes, comments, shares, hashtags: ['skincare', 'singapore', 'facial'], engagementScore: likes + comments * 3 + shares * 2,
       summary: 'A short clip showing the treatment room and the result, voiced by the clinic doctor.',
+      thumbnail: demoThumb(i + 3, HOOKS[(i + 2) % HOOKS.length], platform === 'tiktok' ? 'tall' : 'square'),
     }
   })
   const sorted = [...posts].sort((a, b) => b.engagementScore - a.engagementScore)
@@ -241,6 +283,7 @@ function mockMetaAds(n: number, pages: string[]): MetaAd[] {
       format: pick(['image', 'video', 'carousel'] as const), platforms: pick([['FACEBOOK', 'INSTAGRAM'], ['INSTAGRAM'], ['FACEBOOK', 'INSTAGRAM', 'MESSENGER']]),
       headline: heads[i % heads.length], body: 'Real results, no hard selling. Our doctors tailor every plan to your skin. Limited slots this month, book now.',
       cta: pick(['Book now', 'Learn more', 'Send message', 'Sign up']), libraryUrl: 'https://www.facebook.com/ads/library/', variantCount: between(1, 4),
+      imageUrl: demoThumb(i + 1, heads[i % heads.length], 'square'),
     }
   })
 }
@@ -276,6 +319,7 @@ export function mockAdsResult(kind: 'pages' | 'advertisers' | 'brand' | 'categor
       headline: ['Ultherapy Singapore | From $888', 'Doctor-Led Skin Tightening', 'Book a Free Consult Today'][i % 3], description: 'MOH-licensed doctors. Natural results with no downtime. Book online in 60 seconds.',
       cta: 'Book now', servedDays: 10 + i * 7, impressions: { lowerBound: 1000 * (i + 1), upperBound: 5000 * (i + 1) }, regions: ['SG'], surfaces: i % 2 ? ['SEARCH'] : ['SEARCH', 'YOUTUBE'],
       isActive: i % 4 !== 0, firstShown: '2026-06-01', lastShown: '2026-11-28',
+      previewUrl: demoSearchAd(i, ['Ultherapy Singapore | From $888', 'Doctor-Led Skin Tightening', 'Book a Free Consult Today'][i % 3]),
     }))
     const result: GoogleAdsResult = { advertiserId: 'AR123', advertiserName: ads[0].advertiserName, country: String(input?.country || 'SG'), ads, sections: sections.map(({ headline, summary }) => ({ headline, summary })) }
     return { result, headline: `${ads.length} ads · 9 active in last 30d · 2 surfaces` }

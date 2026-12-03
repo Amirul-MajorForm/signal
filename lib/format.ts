@@ -63,6 +63,6 @@ export function domainOf(url: string | undefined): string {
 /** Route a remote image through our proxy so hot-link protection does not block it */
 export function proxied(url: string | undefined | null): string | undefined {
   if (!url) return undefined
-  if (url.startsWith('/')) return url
+  if (url.startsWith('/') || url.startsWith('data:')) return url
   return `/api/proxy?url=${encodeURIComponent(url)}`
 }

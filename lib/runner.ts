@@ -31,6 +31,18 @@ export interface JobSpec<I extends Record<string, unknown> = Record<string, unkn
   run: (input: I, ctx: JobContext) => Promise<JobOutput<R>>
 }
 
+/**
+ * Throw this when a tool does not apply to the input (e.g. a brand with no physical locations for Google reviews).
+ * The run is marked failed with a "Not applicable:" message, and brand reports show it as not included.
+ */
+export class NotApplicableError extends Error {
+  constructor(reason: string) {
+    super(`${NOT_APPLICABLE}${reason}`)
+    this.name = 'NotApplicableError'
+  }
+}
+export const NOT_APPLICABLE = 'Not applicable: '
+
 const jobs = new Map<string, JobSpec<any, any>>() // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export function registerJob<I extends Record<string, unknown>, R>(spec: JobSpec<I, R>) {

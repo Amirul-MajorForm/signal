@@ -13,6 +13,9 @@ interface Input extends Record<string, unknown> {
   location: string
   context: string
   pages: number
+  /** Brand-name search: a reputation read of what people see, not a category landscape */
+  brandMode: boolean
+  website: string
 }
 
 const COUNTRY_CODES: Record<string, string> = {
@@ -32,6 +35,11 @@ const Insights = z.object({
   competitorInsights: z.array(z.string()),
 })
 
+const BrandInsights = z.object({
+  aboutBrand: z.array(z.number()).describe('The [n] numbers of results genuinely about this brand. Decide this first.'),
+  ...Insights.shape,
+})
+
 registerJob<Input, SearchResult>({
   tool: 'search',
   mode: 'serp',
@@ -43,10 +51,13 @@ registerJob<Input, SearchResult>({
       location: String(raw.location ?? '').trim() || 'Singapore',
       context: String(raw.context ?? '').trim(),
       pages: Math.min(5, Math.max(1, Number(raw.pages) || 3)),
+      brandMode: raw.brandMode === true,
+      website: domainOf(String(raw.website ?? '').trim()),
     }
   },
   label: i => i.query,
-  sub: i => `${i.location} · ${i.pages} pages`,
+  sub: i => (i.brandMode ? `${i.location} · brand search` : `${i.location} · ${i.pages} pages`),
+  cacheKey: i => `${i.query.toLowerCase()}|${i.location.toLowerCase()}|${i.pages}|${i.context}|${i.brandMode ? `brand:${i.website}` : 'kw'}`,
   run: async (input, ctx) => {
     if (isMock()) return mockSearchResult(input, ctx)
     let results: SerpResult[]
@@ -91,9 +102,35 @@ registerJob<Input, SearchResult>({
       .map((r, i) => `[${i + 1}] ${r.type}${r.type === 'organic' ? ` #${r.position}` : ''} | ${r.domain}\nTitle: ${clean(r.title, 200)}\nSnippet: ${clean(r.description, 400)}`)
       .join('\n\n')
 
-    const insights = await askJson(
-      Insights,
-      `You are mapping the Google search landscape for "${input.query}" in ${input.location}.
+    let insights: z.infer<typeof Insights>
+    if (input.brandMode) {
+      // Brand names collide with other things (places, products, words). Sort the results first,
+      // then read only the ones about this brand, so unrelated results don't skew the story.
+      const out = await askJson(
+        BrandInsights,
+        `Someone searches Google for the brand "${input.query}" in ${input.location}.${input.website ? ` The brand's own website is ${input.website}.` : ''}
+${contextBlock(input.context)}
+SEARCH RESULTS (${results.length}), numbered [n]:
+${list}
+
+Step 1, aboutBrand: list the [n] of every result that is genuinely about THIS brand: its own site and socials, retailers or delivery apps selling it, press, reviews or forum threads discussing it. Exclude results about other businesses, places, products or meanings that only share the name${input.website ? `, and treat ${input.website} as the reference for what the brand is` : ''}.
+Step 2: write everything else ONLY from the results in aboutBrand. This is a reputation read: what a customer learns about the brand from search.
+- executiveSummary: what page one tells someone about the brand, and how much of it is actually about the brand vs other things sharing the name.
+- searchIntent: what people searching the name most likely want.
+- dominantThemes: 4-6 themes in the brand-related results.
+- topDomains: the most frequent domains among brand-related results, with type.
+- contentGaps: things a customer would want to find about the brand that page one does not answer.
+- positioningAngles: 3-5 things the brand should own in search, citing results.
+- keyTakeaways: 5-7 specific observations. competitorInsights: 3-5 notes on what else competes for the brand name (competitors, unrelated namesakes, forums).
+Never describe an unrelated result as if it were the brand.`,
+      )
+      const about = new Set(out.aboutBrand)
+      results.slice(0, 60).forEach((r, i) => (r.aboutBrand = about.has(i + 1)))
+      insights = out
+    } else {
+      insights = await askJson(
+        Insights,
+        `You are mapping the Google search landscape for "${input.query}" in ${input.location}.
 ${contextBlock(input.context)}
 SEARCH RESULTS (${results.length}):
 ${list}
@@ -105,16 +142,23 @@ ${list}
 - keyTakeaways: 6-8 specific, actionable observations. competitorInsights: 4-6 notes on who dominates and why.
 - If the results look generic (the query is vague), say so plainly in the executiveSummary.
 Reference actual titles and domains. No generic SEO advice.`,
-    )
+      )
+    }
 
     const result: SearchResult = {
       query: input.query,
       location: input.location,
+      brandMode: input.brandMode || undefined,
+      website: input.website || undefined,
       totalResults: results.length,
       organicResults: organic.length,
       paidResults: results.length - organic.length,
       insights,
       results,
+    }
+    if (input.brandMode) {
+      const n = results.filter(r => r.aboutBrand).length
+      return { result, headline: `${n} of ${results.length} results about the brand · ${result.paidResults} ads` }
     }
     return { result, headline: `${organic.length} organic · ${result.paidResults} paid · ${new Set(results.map(r => r.domain)).size} domains` }
   },

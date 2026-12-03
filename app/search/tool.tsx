@@ -41,7 +41,7 @@ function Result({ run }: { run: Run<SearchResult> }) {
   const r = run.result!
   const i = r.insights
   const [tab, setTab] = useState<Tab>('overview')
-  const [type, setType] = useState<'all' | 'organic' | 'paid'>('all')
+  const [type, setType] = useState<'all' | 'organic' | 'paid' | 'brand'>('all')
   const [domain, setDomain] = useState<string | null>(null)
 
   const domains = useMemo(() => {
@@ -49,13 +49,18 @@ function Result({ run }: { run: Run<SearchResult> }) {
     for (const x of r.results) if (x.domain) m.set(x.domain, (m.get(x.domain) || 0) + 1)
     return [...m.entries()].sort((a, b) => b[1] - a[1])
   }, [r.results])
-  const rows = r.results.filter(x => (type === 'all' || x.type === type) && (!domain || x.domain === domain))
+  const rows = r.results.filter(x => (type === 'all' || (type === 'brand' ? x.aboutBrand : x.type === type)) && (!domain || x.domain === domain))
+  const aboutCount = r.results.filter(x => x.aboutBrand).length
   const domainType = new Map(i.topDomains.map(d => [d.domain, d.type]))
 
   return (
     <>
       <div className="kpis">
-        <Kpi label="Results" value={r.totalResults} sub={`${r.organicResults} organic · ${r.paidResults} paid`} />
+        {r.brandMode ? (
+          <Kpi label="About the brand" value={`${aboutCount} of ${r.totalResults}`} sub="the rest share the name but are something else" tip="Claude checks each result against the brand (and its website, if given). The analysis uses only these." onClick={() => { setType('brand'); setTab('results') }} />
+        ) : (
+          <Kpi label="Results" value={r.totalResults} sub={`${r.organicResults} organic · ${r.paidResults} paid`} />
+        )}
         <Kpi label="Unique domains" value={domains.length} sub={domains[0] ? `${domains[0][0]} appears most (${domains[0][1]}x)` : undefined} />
         <Kpi label="Ads on the term" value={r.paidResults} sub={r.paidResults ? 'advertisers bidding' : 'nobody is bidding'} tip="Paid results seen across the scraped pages." onClick={() => { setType('paid'); setTab('results') }} />
         <Kpi label="Content gaps" value={i.contentGaps.length} sub="angles nobody covers" onClick={() => setTab('opportunities')} />
@@ -69,7 +74,7 @@ function Result({ run }: { run: Run<SearchResult> }) {
 
       {tab === 'overview' && (
         <>
-          <Callout label="The landscape" action={<button className="btn sm" onClick={() => setTab('opportunities')}>→ See opportunities</button>}>
+          <Callout label={r.brandMode ? 'What people see when they search the brand' : 'The landscape'} action={<button className="btn sm" onClick={() => setTab('opportunities')}>→ See opportunities</button>}>
             {i.executiveSummary}
             <div className="muted small" style={{ marginTop: 6 }}>Search intent: {i.searchIntent}</div>
           </Callout>
@@ -127,6 +132,7 @@ function Result({ run }: { run: Run<SearchResult> }) {
               <Chip on={type === 'all'} onClick={() => setType('all')} count={r.results.length}>All</Chip>
               <Chip on={type === 'organic'} onClick={() => setType('organic')} count={r.organicResults}>Organic</Chip>
               <Chip on={type === 'paid'} onClick={() => setType('paid')} count={r.paidResults}>Paid</Chip>
+              {r.brandMode ? <Chip on={type === 'brand'} onClick={() => setType('brand')} count={aboutCount}>About the brand</Chip> : null}
             </div>
             {domain ? <Chip on onClick={() => setDomain(null)}>{domain} ×</Chip> : null}
           </div>
@@ -134,11 +140,13 @@ function Result({ run }: { run: Run<SearchResult> }) {
             rows={rows}
             rowKey={(x, k) => `${x.url}-${k}`}
             initialSort={{ key: 'pos', dir: 'asc' }}
+            dim={x => x.aboutBrand === false}
             empty="No results match."
             columns={[
               { key: 'title', label: 'Title', value: x => x.title, render: x => <a href={x.url} target="_blank" rel="noreferrer" className="ellipsis" style={{ display: 'block', maxWidth: 380 }} title={x.title}>{x.title || x.url}</a> },
               { key: 'pos', label: 'Rank', align: 'right', highlight: true, value: x => (x.page - 1) * 10 + x.position, render: x => (x.type === 'paid' ? `Ad, p${x.page}` : (x.page - 1) * 10 + x.position) },
               { key: 'domain', label: 'Domain', value: x => x.domain, render: x => <span>{x.domain}{domainType.get(x.domain) ? <span className="muted"> · {domainType.get(x.domain)}</span> : null}</span> },
+              ...(r.brandMode ? [{ key: 'about', label: 'About brand', value: (x: SerpResult) => (x.aboutBrand ? 1 : 0), render: (x: SerpResult) => (x.aboutBrand ? <span className="badge tone-good">Yes</span> : <span className="badge tone-neutral">No</span>) }] : []),
               { key: 'type', label: 'Type', value: x => x.type, render: x => <span className={`badge ${x.type === 'paid' ? 'tone-warn' : 'tone-neutral'}`}>{x.type}</span> },
               { key: 'snip', label: 'Snippet', render: x => <span className="ellipsis muted" style={{ display: 'block', maxWidth: 420 }} title={x.description}>{x.description}</span> },
             ]}

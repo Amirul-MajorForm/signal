@@ -257,7 +257,7 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
         <Kpi label="Posts analysed" value={r.stats.postsAnalysed} sub={r.followers ? `${compact(r.followers)} followers` : r.displayName} />
         {p === 'tiktok' ? <Kpi label="Avg views" value={compact(r.stats.avgViews)} sub="per video" /> : <Kpi label="Avg likes" value={compact(r.stats.avgLikes)} sub="per post" />}
         <Kpi label="Avg comments" value={compact(r.stats.avgComments)} sub={p === 'tiktok' ? `${compact(r.stats.avgShares)} avg shares` : `${compact(r.stats.avgLikes)} avg likes`} />
-        <Kpi label="Hook strength" value={<span className={`text-${hookTone}`} style={{ textTransform: 'capitalize' }}>{rep.hookAnalysis.hookStrength}</span>} sub={rep.hookAnalysis.dominantHookTypes.slice(0, 2).join(', ')} onClick={() => setTab('hooks')} />
+        <Kpi label="Hook strength" value={<span className={`text-${hookTone}`} style={{ textTransform: 'capitalize' }}>{rep.hookAnalysis.hookStrength}</span>} sub={<span className="clamp-2" title={rep.hookAnalysis.dominantHookTypes.join(', ')}>{rep.hookAnalysis.dominantHookTypes.slice(0, 2).join(', ')}</span>} onClick={() => setTab('hooks')} />
       </div>
       {r.dataNote ? <p className="muted small">{r.dataNote}</p> : null}
 
@@ -283,10 +283,10 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
             </Card>
             <Card title="What the audience responds to">
               <p className="prose">{rep.engagementPatterns.engagementInsight}</p>
-              <div className="row" style={{ marginTop: 12 }}>
-                <span className="pill">Best format: {rep.engagementPatterns.bestPerformingFormat}</span>
-                <span className="pill">Best pillar: {rep.engagementPatterns.bestPerformingPillar}</span>
-              </div>
+              <dl className="stack" style={{ margin: '14px 0 0', gap: 10 }}>
+                <div><dt className="label">Best format</dt><dd style={{ margin: '2px 0 0' }} className="secondary">{rep.engagementPatterns.bestPerformingFormat}</dd></div>
+                <div><dt className="label">Best pillar</dt><dd style={{ margin: '2px 0 0' }} className="secondary">{rep.engagementPatterns.bestPerformingPillar}</dd></div>
+              </dl>
             </Card>
           </div>
           <Card title="Format mix"><BarList rows={r.stats.formats.map(f => ({ label: f.format, value: f.count }))} format={v => `${v} (${Math.round((v / r.posts.length) * 100)}%)`} /></Card>
