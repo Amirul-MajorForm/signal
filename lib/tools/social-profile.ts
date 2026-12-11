@@ -62,9 +62,16 @@ const Report = z.object({
     creativeAngle: z.string(),
   }),
   strategistVerdict: z.string().describe('3-4 direct sentences: strengths, and the single most important thing to fix'),
+})
+
+// Follow-up passes, kept separate from Report: one combined schema is too large for structured outputs.
+const Assignments = z.object({
   postPillars: z
     .array(z.object({ post: z.number().describe('Post number N from "Post N"'), pillar: z.number().describe('0-based index into contentPillars') }))
     .describe('Assign EVERY post to exactly one content pillar. One entry per post.'),
+})
+
+const Positioning = z.object({
   positioning: z.object({
     xAxis: z.object({ low: z.string().describe('Left pole, 1-3 words'), high: z.string().describe('Right pole, 1-3 words') })
       .describe('The most meaningful strategic axis for this niche, e.g. Educational vs Entertaining'),
@@ -238,26 +245,66 @@ for (const platform of ['tiktok', 'instagram'] as const) {
       const report = await askJson(
         Report,
         `Analyse this ${name} profile (@${input.handle}${scraped.name ? `, ${clean(scraped.name, 80)}` : ''}) from its last ${posts.length} posts.
-Return a structured, honest, commercially minded report. Reference actual captions, formats and numbers. contentPillars must have exactly 5 items. Assign every post to one pillar in postPillars, place each pillar on a positioning map with axes that matter in this niche, and list the content gaps.${thin}
+Return a structured, honest, commercially minded report. Reference actual captions, formats and numbers. contentPillars must have exactly 5 items.${thin}
 ${contextBlock(input.context)}
 POSTS:
 ${postSummary(posts)}`,
         {
           system: `You are a senior creative strategist for short-form social content and paid social. You analyse ${name} accounts with the precision of a performance marketer and the eye of a creative director. Be specific and avoid platitudes.`,
-          maxTokens: 20000,
+          maxTokens: 12000,
         },
       )
       report.profileSnapshot.handle = `@${input.handle}`
-      // Pillar per post, so shares are counted from real posts rather than estimated.
+
+      // Two follow-ups in parallel, built on the pillars above: which post belongs to which pillar,
+      // and the positioning map + content gaps. If either fails, the report still loads without it.
+      ctx.phase('Mapping pillars, positioning and gaps', 75)
+      const pillarList = report.contentPillars.map((p, i) => `${i}. ${clean(p.name, 80)}: ${clean(p.description, 200)}`).join('\n')
+      const system = `You are a senior creative strategist for short-form social content. Be specific and avoid platitudes.`
+      const [assignRes, posRes] = await Promise.allSettled([
+        askJson(
+          Assignments,
+          `These are the 5 content pillars of the ${name} account @${input.handle}:\n${pillarList}\n\nAssign EVERY post below to exactly one pillar (0-based index). One entry per post.\n\nPOSTS:\n${postSummary(posts)}`,
+          { system, maxTokens: 4000, effort: 'low' },
+        ),
+        askJson(
+          Positioning,
+          `The ${name} account @${input.handle} (${clean(report.profileSnapshot.niche, 160)}) has these content pillars:\n${pillarList}\n
+Strategist verdict: ${clean(report.strategistVerdict, 600)}
+${contextBlock(input.context)}
+1. Build a positioning map: pick two independent axes that matter most in this niche, name the four quadrants, place each pillar (by index), add 3-5 typical kinds of competing accounts for context (types, not named brands), and name the emptiest quadrant worth moving into.
+2. List 3-5 content gaps this account under-serves, with evidence from the posts and one concrete idea each.
+
+POSTS:
+${postSummary(posts)}`,
+          { system, maxTokens: 6000 },
+        ),
+      ])
+
       const nPillars = report.contentPillars.length
-      for (const a of report.postPillars) {
-        const post = posts[a.post - 1]
-        if (post && a.pillar >= 0 && a.pillar < nPillars) post.pillar = a.pillar
+      const missing: string[] = []
+      if (assignRes.status === 'fulfilled') {
+        // Pillar per post, so shares are counted from real posts rather than estimated.
+        for (const a of assignRes.value.postPillars) {
+          const post = posts[a.post - 1]
+          if (post && a.pillar >= 0 && a.pillar < nPillars) post.pillar = a.pillar
+        }
+      } else {
+        console.warn('[profile] pillar assignment failed', assignRes.reason)
+        missing.push('post-by-post pillar assignment')
       }
-      const clamp = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0))
-      report.positioning.pillars = report.positioning.pillars.filter(p => p.pillar >= 0 && p.pillar < nPillars).map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
-      report.positioning.landscape = report.positioning.landscape.map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
-      const { postPillars: _assigned, ...reportOut } = report // eslint-disable-line @typescript-eslint/no-unused-vars
+      let reportOut: ProfileResult['report'] = report
+      if (posRes.status === 'fulfilled') {
+        const clamp = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0))
+        const pos = posRes.value.positioning
+        pos.pillars = pos.pillars.filter(p => p.pillar >= 0 && p.pillar < nPillars).map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
+        pos.landscape = pos.landscape.map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
+        reportOut = { ...report, positioning: pos, contentGaps: posRes.value.contentGaps }
+      } else {
+        console.warn('[profile] positioning failed', posRes.reason)
+        missing.push('positioning map and content gaps')
+      }
+      const extrasNote = missing.length ? `Not generated this time: ${missing.join(' and ')}. Use Run fresh to try again.` : undefined
 
       const sorted = [...posts].sort((a, b) => b.engagementScore - a.engagementScore)
       const top = sorted.slice(0, 3)
@@ -297,7 +344,7 @@ ${postSummary(posts)}`,
         topIds: top.map(p => p.id),
         worstIds: worst.map(p => p.id),
         report: reportOut,
-        dataNote: scraped.note,
+        dataNote: [scraped.note, extrasNote].filter(Boolean).join(' ') || undefined,
       }
       const reach = platform === 'tiktok' ? `${compact(result.stats.avgViews)} avg views` : `${compact(result.stats.avgLikes)} avg likes`
       return { result, headline: `${n} posts · ${reach} · hooks ${report.hookAnalysis.hookStrength}` }
