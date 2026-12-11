@@ -6,6 +6,7 @@ import { ContextField, CountrySelect, Field, SubmitRow } from './forms'
 import { BarList, Bullets, Callout, Card, Chip, Kpi, Segmented, Tabs, Thumb } from './ui'
 import { DataTable } from './DataTable'
 import { IconExternal, IconSpark } from './icons'
+import { GapsList, PillarsTab, PositioningMap, pillarColor, usePillarStats } from './pillars'
 import { applyFilters, countryName, engagementRate, topHashtags } from '@/lib/social'
 import { compact, DASH, duration, int, proxied, shortDate } from '@/lib/format'
 import type { LandscapeResult, ProfilePost, ProfileResult, Run, SocialFilters, SocialItem } from '@/lib/types'
@@ -239,7 +240,7 @@ function PostGrid({ items, platform, country }: { items: SocialItem[]; platform:
 }
 
 // ── Profile deep-dive ────────────────────────────────────────
-type PTab = 'overview' | 'pillars' | 'hooks' | 'posts' | 'opportunities' | 'all'
+type PTab = 'overview' | 'pillars' | 'positioning' | 'hooks' | 'posts' | 'paid' | 'all'
 
 export function ProfileView({ run }: { run: Run<ProfileResult> }) {
   const r = run.result!
@@ -250,6 +251,7 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
   const top = r.topIds.map(id => byId.get(id)).filter(Boolean) as ProfilePost[]
   const worst = r.worstIds.map(id => byId.get(id)).filter(Boolean) as ProfilePost[]
   const hookTone = rep.hookAnalysis.hookStrength === 'strong' ? 'good' : rep.hookAnalysis.hookStrength === 'weak' ? 'bad' : 'warn'
+  const { stats: pillarStats } = usePillarStats(r)
 
   return (
     <>
@@ -264,15 +266,16 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
       <Tabs<PTab> value={tab} onChange={setTab} tabs={[
         { id: 'overview', label: 'Overview' },
         { id: 'pillars', label: 'Content pillars', count: rep.contentPillars.length },
+        { id: 'positioning', label: 'Positioning & gaps' },
         { id: 'hooks', label: 'Hooks & copy' },
         { id: 'posts', label: 'Top & bottom' },
-        { id: 'opportunities', label: 'Opportunities', count: rep.creativeOpportunities.length },
+        { id: 'paid', label: 'Paid potential' },
         { id: 'all', label: 'All posts', count: r.posts.length },
       ]} />
 
       {tab === 'overview' && (
         <>
-          <Callout label="Strategist verdict" tone={hookTone === 'bad' ? 'bad' : undefined} action={<button className="btn sm" onClick={() => setTab('opportunities')}>→ See opportunities</button>}>{rep.strategistVerdict}</Callout>
+          <Callout label="Strategist verdict" tone={hookTone === 'bad' ? 'bad' : undefined} action={<button className="btn sm" onClick={() => setTab('positioning')}>→ See gaps and opportunities</button>}>{rep.strategistVerdict}</Callout>
           <div className="grid-2">
             <Card title="Profile snapshot">
               <dl className="stack" style={{ margin: 0, gap: 10 }}>
@@ -293,17 +296,35 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
         </>
       )}
 
-      {tab === 'pillars' && (
-        <Card flush title="Content pillars" note="Estimated from captions; counts are Claude's grouping of the analysed posts">
-          <DataTable rows={rep.contentPillars} rowKey={x => x.name} initialSort={{ key: 'count', dir: 'desc' }} columns={[
-            { key: 'name', label: 'Pillar', value: x => x.name, render: x => <span style={{ fontWeight: 600 }}>{x.name}</span> },
-            { key: 'count', label: 'Posts', align: 'right', highlight: true, value: x => x.count },
-            { key: 'freq', label: 'Frequency', render: x => <span className="muted">{x.frequency}</span> },
-            { key: 'desc', label: 'What it is', render: x => <span className="ellipsis" style={{ display: 'block', maxWidth: 280 }} title={x.description}>{x.description}</span> },
-            { key: 'purpose', label: 'Purpose', render: x => <span className="ellipsis" style={{ display: 'block', maxWidth: 240 }} title={x.strategicPurpose}>{x.strategicPurpose}</span> },
-            { key: 'top', label: 'Best post', render: x => <span className="ellipsis muted" style={{ display: 'block', maxWidth: 240 }} title={x.topPost}>{x.topPost}</span> },
-          ]} />
-        </Card>
+      {tab === 'pillars' && <PillarsTab r={r} />}
+
+      {tab === 'positioning' && (
+        <>
+          {rep.positioning ? (
+            <>
+              <Callout label="Where the account plays">{rep.positioning.summary}</Callout>
+              <Card title="Positioning map" note={`Axes chosen by Claude for this niche · ${rep.positioning.xAxis.low} to ${rep.positioning.xAxis.high}, ${rep.positioning.yAxis.low} to ${rep.positioning.yAxis.high}`}>
+                <PositioningMap pos={rep.positioning} stats={pillarStats} />
+                <div className="callout" style={{ marginTop: 16, borderLeftColor: 'var(--accent)' }}>
+                  <div className="label">White space: {rep.positioning.quadrants[rep.positioning.whitespace.quadrant]}</div>
+                  <div className="callout-text" style={{ fontSize: 13.5 }}>{rep.positioning.whitespace.why}</div>
+                </div>
+              </Card>
+            </>
+          ) : (
+            <Card title="Positioning map"><p className="muted">This run was made before positioning maps were added. Use Run fresh to generate the map and content gaps.</p></Card>
+          )}
+          {rep.contentGaps?.length ? (
+            <Card title="Content gaps" note="What this account under-serves, highest impact first"><GapsList gaps={rep.contentGaps} /></Card>
+          ) : null}
+          <Card title="Creative opportunities">
+            <div className="grid-2" style={{ gap: 12 }}>
+              {rep.creativeOpportunities.map((o, k) => (
+                <div key={k} className="angle"><h4>{o.opportunity}</h4><p>{o.rationale}</p><p style={{ marginTop: 8 }}><span className="label">How to </span><span className="small secondary">{o.howTo}</span></p></div>
+              ))}
+            </div>
+          </Card>
+        </>
       )}
 
       {tab === 'hooks' && (
@@ -337,24 +358,15 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
         </>
       )}
 
-      {tab === 'opportunities' && (
-        <>
-          <Card title="Creative opportunities">
-            <div className="grid-2" style={{ gap: 12 }}>
-              {rep.creativeOpportunities.map((o, k) => (
-                <div key={k} className="angle"><h4>{o.opportunity}</h4><p>{o.rationale}</p><p style={{ marginTop: 8 }}><span className="label">How to </span><span className="small secondary">{o.howTo}</span></p></div>
-              ))}
-            </div>
-          </Card>
-          <Card title="Paid ad potential">
-            <div className="grid-2" style={{ gap: 16 }}>
-              <div><div className="label">Strongest angle for ads</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.creativeAngle}</p></div>
-              <div><div className="label">Organic content to test first</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.topOrganicToTest}</p></div>
-              <div><div className="label">Audience signals</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.audienceSignals}</p></div>
-              <div><div className="label">Ad formats</div><div className="chips" style={{ marginTop: 6 }}>{rep.paidAdPotential.suggestedAdFormats.map(f => <Chip key={f}>{f}</Chip>)}</div></div>
-            </div>
-          </Card>
-        </>
+      {tab === 'paid' && (
+        <Card title="Paid ad potential">
+          <div className="grid-2" style={{ gap: 16 }}>
+            <div><div className="label">Strongest angle for ads</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.creativeAngle}</p></div>
+            <div><div className="label">Organic content to test first</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.topOrganicToTest}</p></div>
+            <div><div className="label">Audience signals</div><p className="prose" style={{ marginTop: 4 }}>{rep.paidAdPotential.audienceSignals}</p></div>
+            <div><div className="label">Ad formats</div><div className="chips" style={{ marginTop: 6 }}>{rep.paidAdPotential.suggestedAdFormats.map(f => <Chip key={f}>{f}</Chip>)}</div></div>
+          </div>
+        </Card>
       )}
 
       {tab === 'all' && (
@@ -362,6 +374,7 @@ export function ProfileView({ run }: { run: Run<ProfileResult> }) {
           <DataTable rows={r.posts} rowKey={x => x.id} initialSort={{ key: 'score', dir: 'desc' }} columns={[
             { key: 'cap', label: 'Caption', render: x => <a href={x.url} target="_blank" rel="noreferrer" className="ellipsis" style={{ display: 'block', maxWidth: 380 }} title={x.caption}>{x.caption || '(no caption)'}</a> },
             { key: 'date', label: 'Date', value: x => x.date, render: x => shortDate(x.date) },
+            ...(r.posts.some(x => x.pillar != null) ? [{ key: 'pillar', label: 'Pillar', value: (x: ProfilePost) => rep.contentPillars[x.pillar ?? -1]?.name ?? '', render: (x: ProfilePost) => x.pillar != null && rep.contentPillars[x.pillar] ? <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="swatch" style={{ background: pillarColor(x.pillar) }} /><span className="ellipsis" style={{ maxWidth: 180 }}>{rep.contentPillars[x.pillar].name}</span></span> : null }] : []),
             { key: 'format', label: 'Format', value: x => x.format },
             ...(p === 'tiktok' ? [{ key: 'views', label: 'Views', align: 'right' as const, value: (x: ProfilePost) => x.views, render: (x: ProfilePost) => compact(x.views) }] : []),
             { key: 'likes', label: 'Likes', align: 'right', value: x => x.likes, render: x => compact(x.likes) },

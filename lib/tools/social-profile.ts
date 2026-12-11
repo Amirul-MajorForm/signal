@@ -62,6 +62,33 @@ const Report = z.object({
     creativeAngle: z.string(),
   }),
   strategistVerdict: z.string().describe('3-4 direct sentences: strengths, and the single most important thing to fix'),
+  postPillars: z
+    .array(z.object({ post: z.number().describe('Post number N from "Post N"'), pillar: z.number().describe('0-based index into contentPillars') }))
+    .describe('Assign EVERY post to exactly one content pillar. One entry per post.'),
+  positioning: z.object({
+    xAxis: z.object({ low: z.string().describe('Left pole, 1-3 words'), high: z.string().describe('Right pole, 1-3 words') })
+      .describe('The most meaningful strategic axis for this niche, e.g. Educational vs Entertaining'),
+    yAxis: z.object({ low: z.string().describe('Bottom pole, 1-3 words'), high: z.string().describe('Top pole, 1-3 words') })
+      .describe('A second, independent axis, e.g. Product-led vs Lifestyle-led'),
+    quadrants: z.object({
+      topLeft: z.string(), topRight: z.string(), bottomLeft: z.string(), bottomRight: z.string(),
+    }).describe('A 1-3 word name for each quadrant'),
+    pillars: z.array(z.object({ pillar: z.number(), x: z.number().describe('-1 to 1'), y: z.number().describe('-1 to 1') }))
+      .describe('Where each content pillar sits. One entry per pillar.'),
+    landscape: z.array(z.object({ label: z.string().describe('A type of player, 2-4 words, e.g. "Big F&B chains"'), x: z.number(), y: z.number() }))
+      .describe('3-5 typical kinds of accounts competing in this niche, for context. Types, not named brands.'),
+    whitespace: z.object({ quadrant: z.enum(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']), why: z.string().describe('1 sentence') })
+      .describe('The emptiest quadrant worth moving into'),
+    summary: z.string().describe('1-2 sentences on where the account plays and where the space is crowded'),
+  }),
+  contentGaps: z
+    .array(z.object({
+      gap: z.string().describe('Short headline of what is missing'),
+      evidence: z.string().describe('What in the posts shows the gap, with numbers'),
+      idea: z.string().describe('One concrete content idea that fills it'),
+      impact: z.enum(['high', 'medium', 'low']),
+    }))
+    .describe('3-5 gaps: topics, formats or audiences this account under-serves, highest impact first'),
 })
 
 const Annotations = z.object({
@@ -211,16 +238,26 @@ for (const platform of ['tiktok', 'instagram'] as const) {
       const report = await askJson(
         Report,
         `Analyse this ${name} profile (@${input.handle}${scraped.name ? `, ${clean(scraped.name, 80)}` : ''}) from its last ${posts.length} posts.
-Return a structured, honest, commercially minded report. Reference actual captions, formats and numbers. contentPillars must have exactly 5 items.${thin}
+Return a structured, honest, commercially minded report. Reference actual captions, formats and numbers. contentPillars must have exactly 5 items. Assign every post to one pillar in postPillars, place each pillar on a positioning map with axes that matter in this niche, and list the content gaps.${thin}
 ${contextBlock(input.context)}
 POSTS:
 ${postSummary(posts)}`,
         {
           system: `You are a senior creative strategist for short-form social content and paid social. You analyse ${name} accounts with the precision of a performance marketer and the eye of a creative director. Be specific and avoid platitudes.`,
-          maxTokens: 12000,
+          maxTokens: 20000,
         },
       )
       report.profileSnapshot.handle = `@${input.handle}`
+      // Pillar per post, so shares are counted from real posts rather than estimated.
+      const nPillars = report.contentPillars.length
+      for (const a of report.postPillars) {
+        const post = posts[a.post - 1]
+        if (post && a.pillar >= 0 && a.pillar < nPillars) post.pillar = a.pillar
+      }
+      const clamp = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0))
+      report.positioning.pillars = report.positioning.pillars.filter(p => p.pillar >= 0 && p.pillar < nPillars).map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
+      report.positioning.landscape = report.positioning.landscape.map(p => ({ ...p, x: clamp(p.x), y: clamp(p.y) }))
+      const { postPillars: _assigned, ...reportOut } = report // eslint-disable-line @typescript-eslint/no-unused-vars
 
       const sorted = [...posts].sort((a, b) => b.engagementScore - a.engagementScore)
       const top = sorted.slice(0, 3)
@@ -259,7 +296,7 @@ ${postSummary(posts)}`,
         stats: { postsAnalysed: n, avgViews: avg('views'), avgLikes: avg('likes'), avgComments: avg('comments'), avgShares: avg('shares'), formats },
         topIds: top.map(p => p.id),
         worstIds: worst.map(p => p.id),
-        report,
+        report: reportOut,
         dataNote: scraped.note,
       }
       const reach = platform === 'tiktok' ? `${compact(result.stats.avgViews)} avg views` : `${compact(result.stats.avgLikes)} avg likes`

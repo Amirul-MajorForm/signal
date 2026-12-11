@@ -226,17 +226,30 @@ export function mockSocialInsight(query: string): SocialInsight {
 export async function mockProfileResult(platform: 'tiktok' | 'instagram', handle: string, ctx?: JobContext) {
   await fakeProgress(ctx, `Scraping @${handle}`, 'Analysing posts with Claude')
   seed = 5
+  // Pillar per post (counts 9/7/6/5/3), shuffled, with captions and thumbnails that fit each pillar.
+  const PILLAR_POSTS: [string, string][][] = [
+    [['Is it painful? Our doctor answers', 'Doctor explains'], ['3 things to know before your first facial', '3 things to know'], ['Myth vs fact: do facials cause breakouts?', 'Myth vs fact']],
+    [['Day 1 vs Day 14 after our signature facial', 'Day 1 vs Day 14'], ['Before / after: 3 sessions of laser toning', 'Before / after']],
+    [['December bundle: 20% off first visit', '20% off December'], ['Last 5 slots this week', 'Last 5 slots']],
+    [['Meet our nurses, the hands behind your glow', 'Meet the team'], ['A morning at the clinic', 'Behind the scenes']],
+    [['GRWM: appointment day', 'GRWM'], ['POV: your skin after the holidays', 'POV: holiday skin']],
+  ]
+  const pillarOf = [...Array(9).fill(0), ...Array(7).fill(1), ...Array(6).fill(2), ...Array(5).fill(3), ...Array(3).fill(4)]
+  for (let i = pillarOf.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pillarOf[i], pillarOf[j]] = [pillarOf[j], pillarOf[i]] }
+  const BOOST = [2.2, 1.6, 0.5, 1.0, 0.8] // explainers and results do best, promos least
   const posts = Array.from({ length: 30 }, (_, i) => {
-    const views = platform === 'tiktok' ? between(3000, 400000) : 0
-    const likes = between(150, 12000)
-    const comments = between(5, 400)
-    const shares = platform === 'tiktok' ? between(0, 900) : 0
+    const pillar = pillarOf[i]
+    const [caption, hook] = PILLAR_POSTS[pillar][i % PILLAR_POSTS[pillar].length]
+    const views = platform === 'tiktok' ? Math.round(between(3000, 160000) * BOOST[pillar]) : 0
+    const likes = Math.round(between(300, 5000) * BOOST[pillar])
+    const comments = Math.round(between(8, 180) * BOOST[pillar])
+    const shares = platform === 'tiktok' ? Math.round(between(0, 400) * BOOST[pillar]) : 0
     return {
-      id: `p${i}`, url: '#', caption: CAPTIONS[i % CAPTIONS.length].replace('{q}', 'our signature facial').replace(/\{t\}/g, 'skincare'),
+      id: `p${i}`, url: '#', caption: `${caption} #skincare #singapore`, pillar,
       format: platform === 'tiktok' ? 'video' : pick(['reel', 'carousel', 'image']), date: `2026-${String(between(7, 11)).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`,
       views, likes, comments, shares, hashtags: ['skincare', 'singapore', 'facial'], engagementScore: likes + comments * 3 + shares * 2,
       summary: 'A short clip showing the treatment room and the result, voiced by the clinic doctor.',
-      thumbnail: demoThumb(i + 3, HOOKS[(i + 2) % HOOKS.length], platform === 'tiktok' ? 'tall' : 'square'),
+      thumbnail: demoThumb(pillar * 2 + (i % 2), hook, platform === 'tiktok' ? 'tall' : 'square'),
     }
   })
   const sorted = [...posts].sort((a, b) => b.engagementScore - a.engagementScore)
@@ -265,6 +278,27 @@ export async function mockProfileResult(platform: 'tiktok' | 'instagram', handle
       ],
       paidAdPotential: { topOrganicToTest: '"Is it painful?" doctor explainer', suggestedAdFormats: ['9:16 video', 'Carousel with before/after'], audienceSignals: 'Women 25-40 researching first treatment', creativeAngle: 'Honest doctor answers your biggest fear' },
       strategistVerdict: 'The doctor is the strongest asset on this account and should front more content. Promotions are over-weighted for the engagement they return. The single fix: open every video on the patient question, not the brand.',
+      positioning: {
+        xAxis: { low: 'Educational', high: 'Promotional' },
+        yAxis: { low: 'Clinical', high: 'Lifestyle' },
+        quadrants: { topLeft: 'Trusted guide', topRight: 'Lifestyle brand', bottomLeft: 'Medical expert', bottomRight: 'Discount clinic' },
+        pillars: [
+          { pillar: 0, x: -0.7, y: -0.35 }, { pillar: 1, x: -0.2, y: -0.55 }, { pillar: 2, x: 0.75, y: -0.3 },
+          { pillar: 3, x: 0.2, y: 0.25 }, { pillar: 4, x: 0.45, y: 0.62 },
+        ],
+        landscape: [
+          { label: 'Big clinic chains', x: 0.65, y: -0.6 }, { label: 'Beauty creators', x: 0.45, y: 0.65 },
+          { label: 'Dermatologists', x: -0.75, y: -0.75 }, { label: 'Spa and wellness', x: 0.2, y: 0.35 },
+        ],
+        whitespace: { quadrant: 'topLeft', why: 'Nobody explains treatments in a warm, everyday voice; experts sound clinical and creators sell.' },
+        summary: 'The account leans clinical and educational, close to dermatologists. The promotional bottom-right is crowded by big chains, while the friendly, educational top-left is empty.',
+      },
+      contentGaps: [
+        { gap: 'Patient stories', evidence: 'None of the 30 posts features a patient talking, yet explainers with a face get 2.2x the account average.', idea: '15-second selfie clips from consenting patients on day 14.', impact: 'high' },
+        { gap: 'Price transparency', evidence: 'Promotions are 20% of posts but get half the average engagement; none says what a treatment costs.', idea: 'A "what it really costs" series, one treatment per post.', impact: 'high' },
+        { gap: 'Recovery and aftercare', evidence: 'Comments ask about downtime on 6 posts; no post answers it.', idea: 'A day-by-day recovery carousel for each treatment.', impact: 'medium' },
+        { gap: 'Men and first-timers', evidence: 'Every post speaks to women already familiar with facials.', idea: 'A "first facial" explainer aimed at nervous beginners and men.', impact: 'low' },
+      ],
     },
   }
   return { result, headline: `${n} posts · hooks moderate` }

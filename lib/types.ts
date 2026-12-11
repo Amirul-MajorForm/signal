@@ -176,7 +176,26 @@ export interface ProfilePost {
   engagementScore: number
   captionTranslated?: string
   summary?: string
+  /** Index into report.contentPillars, assigned by Claude (runs before Dec 2026 have none) */
+  pillar?: number
 }
+
+export type QuadrantKey = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight'
+
+/** Where the account plays in its space, on two axes Claude picks for the niche. Coordinates are -1 to 1. */
+export interface Positioning {
+  xAxis: { low: string; high: string }
+  yAxis: { low: string; high: string }
+  quadrants: Record<QuadrantKey, string>
+  /** One point per content pillar (index into contentPillars) */
+  pillars: { pillar: number; x: number; y: number }[]
+  /** Typical players in this space, for context. Claude's estimate, not scraped data. */
+  landscape: { label: string; x: number; y: number }[]
+  whitespace: { quadrant: QuadrantKey; why: string }
+  summary: string
+}
+
+export interface ContentGap { gap: string; evidence: string; idea: string; impact: 'high' | 'medium' | 'low' }
 
 export interface ProfileReport {
   profileSnapshot: { handle: string; niche: string; overallTone: string; aestheticSummary: string }
@@ -187,6 +206,8 @@ export interface ProfileReport {
   creativeOpportunities: { opportunity: string; rationale: string; howTo: string }[]
   paidAdPotential: { topOrganicToTest: string; suggestedAdFormats: string[]; audienceSignals: string; creativeAngle: string }
   strategistVerdict: string
+  positioning?: Positioning
+  contentGaps?: ContentGap[]
 }
 
 export interface ProfileResult {
