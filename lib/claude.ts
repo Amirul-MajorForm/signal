@@ -32,10 +32,11 @@ export async function askJson<S extends z.ZodType>(schema: S, prompt: string, op
     const res = await getClient().beta.messages.parse({
       model,
       max_tokens: opts.maxTokens ?? 16000,
-      ...(opts.system ? { system: opts.system } : {}),
+      ...(opts.system ? { system: wellFormed(opts.system) } : {}),
       output_config: { effort: opts.effort ?? 'medium', format: betaZodOutputFormat(schema) },
       ...(supportsFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-      messages: [{ role: 'user', content: prompt }],
+      // Safety net: any text that skipped clean() still cannot break the request.
+      messages: [{ role: 'user', content: wellFormed(prompt) }],
     })
     if (res.stop_reason === 'refusal') throw new Error('Claude declined to analyse this content. Try a different search.')
     if (res.stop_reason === 'max_tokens') throw new Error('The analysis was cut off because it ran too long. Try fewer results.')
@@ -49,13 +50,19 @@ export async function askJson<S extends z.ZodType>(schema: S, prompt: string, op
   }
 }
 
-/** Remove characters that break JSON or prompts (lone surrogates, control chars). */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+/** Drop half-emoji (lone surrogates). Claude's API rejects request bodies that contain them. */
+export function wellFormed(s: string): string {
+  return s.replace(LONE_SURROGATE, '')
+}
+
+/** Trim to max length and remove characters that break JSON or prompts (lone surrogates, control chars). */
 export function clean(s: string | undefined | null, max = 600): string {
-  return String(s ?? '')
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+  // Trim first, then clean: trimming can cut an emoji in half, which must be removed afterwards.
+  return wellFormed(String(s ?? '').slice(0, max))
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
     .trim()
-    .slice(0, max)
 }
 
 export function contextBlock(context?: string) {
