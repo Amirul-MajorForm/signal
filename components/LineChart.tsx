@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { pillarColor } from './pillars'
 
-export interface LineSeries { name: string; values: (number | null)[] }
+export interface LineSeries { name: string; values: (number | null)[]; /** Fixed colour for this entity, so it stays the same when others are hidden */ color?: string }
 
 /**
  * Multi-series line chart on a fixed 0-100 scale (Google Trends' relative interest).
@@ -22,6 +22,7 @@ export function LineChart({ labels, series, partialLast, height = 300 }: { label
     return () => ro.disconnect()
   }, [])
 
+  const colorOf = (i: number) => series[i]?.color ?? pillarColor(i)
   const W = Math.max(320, width || 800)
   const endLabels = series.length <= 4
   const PAD = { l: 34, r: endLabels ? Math.min(150, Math.max(70, Math.max(...series.map(s => s.name.length)) * 7 + 14)) : 12, t: 12, b: 28 }
@@ -85,19 +86,19 @@ export function LineChart({ labels, series, partialLast, height = 300 }: { label
         ))}
         {series.map((s, i) => (
           <g key={s.name} opacity={hover == null ? 1 : 1}>
-            <path d={paths[i].solid} fill="none" stroke={pillarColor(i)} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            {paths[i].dashed ? <path d={paths[i].dashed} fill="none" stroke={pillarColor(i)} strokeWidth="2" strokeDasharray="3 4" strokeLinecap="round" /> : null}
+            <path d={paths[i].solid} fill="none" stroke={colorOf(i)} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            {paths[i].dashed ? <path d={paths[i].dashed} fill="none" stroke={colorOf(i)} strokeWidth="2" strokeDasharray="3 4" strokeLinecap="round" /> : null}
           </g>
         ))}
         {ends.map(e => (
           <text key={e.i} x={W - PAD.r + 8} y={e.y + 4} fontSize="12" fontWeight="600" fill="var(--text-primary)">
-            <tspan fill={pillarColor(e.i)}>● </tspan>{e.name.length > 18 ? e.name.slice(0, 17) + '…' : e.name}
+            <tspan fill={colorOf(e.i)}>● </tspan>{e.name.length > 18 ? e.name.slice(0, 17) + '…' : e.name}
           </text>
         ))}
         {hover != null ? (
           <g pointerEvents="none">
             <line x1={hx} x2={hx} y1={PAD.t} y2={height - PAD.b} stroke="var(--border-strong)" />
-            {series.map((s, i) => (s.values[hover] != null ? <circle key={i} cx={hx} cy={y(s.values[hover] as number)} r="4.5" fill={pillarColor(i)} stroke="var(--surface)" strokeWidth="2" /> : null))}
+            {series.map((s, i) => (s.values[hover] != null ? <circle key={i} cx={hx} cy={y(s.values[hover] as number)} r="4.5" fill={colorOf(i)} stroke="var(--surface)" strokeWidth="2" /> : null))}
           </g>
         ) : null}
         <rect x={PAD.l} y={PAD.t} width={W - PAD.l - PAD.r} height={height - PAD.t - PAD.b} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
@@ -107,7 +108,7 @@ export function LineChart({ labels, series, partialLast, height = 300 }: { label
           <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>{labels[hover]}{partialLast && hover === n - 1 ? ' (in progress)' : ''}</div>
           {series.map((s, i) => (
             <div key={i} className="row" style={{ gap: 6, flexWrap: 'nowrap', justifyContent: 'space-between' }}>
-              <span className="row" style={{ gap: 6, flexWrap: 'nowrap', minWidth: 0 }}><span className="swatch" style={{ background: pillarColor(i), width: 8, height: 8 }} /><span className="ellipsis">{s.name}</span></span>
+              <span className="row" style={{ gap: 6, flexWrap: 'nowrap', minWidth: 0 }}><span className="swatch" style={{ background: colorOf(i), width: 8, height: 8 }} /><span className="ellipsis">{s.name}</span></span>
               <b className="num" style={{ color: 'var(--text-primary)' }}>{s.values[hover] ?? '—'}</b>
             </div>
           ))}

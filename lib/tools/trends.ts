@@ -1,4 +1,4 @@
-// Google Trends: search interest over time for up to 5 terms on one shared scale,
+// Google Trends: search interest over time for up to 5 terms across up to 5 markets,
 // plus regions and related searches, then a Claude read of what it means for content and ads.
 // Actor: apify/google-trends-scraper (about USD 0.006 per result item).
 import { z } from 'zod'
@@ -6,12 +6,12 @@ import { runActor, ScrapeError } from '../apify'
 import { askJson, clean, contextBlock } from '../claude'
 import { registerJob } from '../runner'
 import { isMock, mockTrendsResult } from '../mock'
-import { categoryLabel, geoLabel, parseTerms, timeRangeLabel } from '../trends-options'
-import type { RelatedItem, TermRelated, TermStats, TrendPoint, TrendsInsights, TrendsResult } from '../types'
+import { categoryLabel, geoLabel, MAX_MARKETS, parseTerms, timeRangeLabel, TREND_GEOS, trendsUrl } from '../trends-options'
+import type { RelatedItem, TermRelated, TermStats, TrendPoint, TrendsInsights, TrendsMarket, TrendsResult } from '../types'
 
 interface Input extends Record<string, unknown> {
   terms: string[]
-  geo: string
+  markets: string[]
   timeRange: string
   category: string
   context: string
@@ -20,14 +20,15 @@ interface Input extends Record<string, unknown> {
 type Raw = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const Insights = z.object({
-  summary: z.string().describe('2-3 sentences: what the search data says, comparing the terms if more than one'),
+  summary: z.string().describe('2-3 sentences: what the search data says, comparing terms and markets where there are several'),
   momentum: z.string().describe('1-2 sentences on direction lately: growing, flat or fading, with numbers'),
   seasonality: z.string().describe('1-2 sentences on repeating patterns (months, festive periods, paydays). Say so plainly if there is none.'),
+  marketNotes: z.array(z.object({ market: z.string(), note: z.string().describe('1 sentence') })).describe('One line per market when more than one market; empty otherwise'),
   peaks: z.array(z.object({ when: z.string(), likelyCause: z.string().describe('Short, and say "unclear" if you cannot tell') })).describe('1-4 notable spikes'),
   opportunities: z.array(z.object({ idea: z.string(), rationale: z.string().describe('Cite the data') })).describe('3-5 timing, targeting or positioning opportunities'),
   contentIdeas: z.array(z.string()).describe('4-6 content ideas drawn from rising searches and topics'),
   keywordIdeas: z.array(z.string()).describe('5-10 keywords worth targeting in search ads or SEO, from the related searches'),
-  watchouts: z.array(z.string()).describe('1-3 caveats, e.g. low volume, ambiguous term, noisy data'),
+  watchouts: z.array(z.string()).describe('1-3 caveats, e.g. low volume, ambiguous term, markets scaled separately'),
 })
 
 function toPoints(raw: Raw[] | undefined, n: number): TrendPoint[] {
@@ -75,68 +76,42 @@ function statsFor(term: string, i: number, timeline: TrendPoint[]): TermStats {
   }
 }
 
-registerJob<Input, TrendsResult>({
-  tool: 'trends',
-  mode: 'explore',
-  parse: raw => {
-    const terms = Array.isArray(raw.terms) ? parseTerms((raw.terms as string[]).join(',')) : parseTerms(String(raw.terms ?? raw.query ?? ''))
-    if (!terms.length) throw new Error('Enter at least one search term.')
-    return {
-      terms,
-      geo: String(raw.geo ?? 'SG').toUpperCase(),
-      timeRange: String(raw.timeRange ?? ''),
-      category: String(raw.category ?? ''),
-      context: String(raw.context ?? '').trim(),
-    }
-  },
-  label: i => i.terms.join(' vs '),
-  sub: i => [geoLabel(i.geo), timeRangeLabel(i.timeRange), categoryLabel(i.category) && i.category ? categoryLabel(i.category) : ''].filter(Boolean).join(' · '),
-  cacheKey: i => `${i.terms.map(t => t.toLowerCase()).join('|')}|${i.geo}|${i.timeRange}|${i.category}|${i.context}`,
-  run: async (input, ctx) => {
-    if (isMock()) return mockTrendsResult(input, ctx)
-    const n = input.terms.length
-    const joined = input.terms.join(',')
+/** Which market and terms an item answers, from its input URL (or plain term). */
+function keyOf(item: Raw): { geo: string | null; q: string } {
+  const src = String(item.inputUrlOrTerm ?? '')
+  if (src.includes('trends/explore')) {
+    try {
+      const u = new URL(src, 'https://trends.google.com')
+      return { geo: (u.searchParams.get('geo') || '').toUpperCase(), q: (u.searchParams.get('q') || '').toLowerCase() }
+    } catch { /* fall through */ }
+  }
+  return { geo: null, q: String(item.searchTerm ?? src).toLowerCase() }
+}
 
-    ctx.phase('Pulling Google Trends data', 8)
-    // Several terms: one combined item puts them on a shared scale (like Trends' Compare),
-    // plus one item per term for its related searches and topics.
-    const searchTerms = n > 1 ? [joined, ...input.terms] : input.terms
-    const { items } = await runActor<Raw>(
-      'apify~google-trends-scraper',
-      {
-        searchTerms,
-        isMultiple: n > 1,
-        timeRange: input.timeRange,
-        geo: input.geo,
-        viewedFrom: input.geo.toLowerCase(),
-        category: input.category,
-        maxItems: searchTerms.length,
-      },
-      { timeoutMs: 240_000, limit: 20, label: 'Google Trends scraper', onTick: f => ctx.phase('Pulling Google Trends data', 8 + f * 52) },
-    )
-    if (!items.length) throw new ScrapeError('Google Trends returned nothing. Try a broader term, a longer time range or Worldwide.')
+function buildMarket(geo: string, terms: string[], items: Raw[]): TrendsMarket {
+  const n = terms.length
+  const joined = terms.join(',').toLowerCase()
+  const find = (q: string) => items.find(it => keyOf(it).q === q)
+  const combined = n > 1 ? find(joined) : find(terms[0].toLowerCase())
+  const perTerm = (t: string) => find(t.toLowerCase())
 
-    const norm = (s: unknown) => String(s ?? '').trim().toLowerCase()
-    const combined = n > 1 ? items.find(it => norm(it.inputUrlOrTerm) === joined.toLowerCase() || norm(it.searchTerm) === joined.toLowerCase()) : items[0]
-    const perTerm = (t: string) => items.find(it => norm(it.inputUrlOrTerm) === t.toLowerCase() || norm(it.searchTerm) === t.toLowerCase())
-
-    let timeline = toPoints(combined?.interestOverTime_timelineData, n)
-    let regions = toGeo(combined?.interestBySubregion, n)
-    let cities = toGeo(combined?.interestByCity, n)
-    if (!timeline.length && n > 1) {
-      // Fall back to stitching single-term timelines (each on its own 0-100 scale).
-      const singles = input.terms.map(t => toPoints(perTerm(t)?.interestOverTime_timelineData, 1))
-      const base = singles.find(s => s.length) || []
-      timeline = base.map((p, k) => ({ ...p, values: singles.map(s => s[k]?.values[0] ?? null) }))
-    }
-    if (!timeline.length || timeline.every(p => p.values.every(v => !v))) {
-      throw new ScrapeError(`Not enough search volume for ${input.terms.map(t => `"${t}"`).join(', ')} in ${geoLabel(input.geo)}. Try a broader term, a longer time range or Worldwide.`)
-    }
-    if (!regions.length && n === 1) regions = toGeo(items[0].interestBySubregion, 1)
-    if (!cities.length && n === 1) cities = toGeo(items[0].interestByCity, 1)
-
-    const related: TermRelated[] = input.terms.map(t => {
-      const it = n > 1 ? perTerm(t) : items[0]
+  let timeline = toPoints(combined?.interestOverTime_timelineData, n)
+  if (!timeline.length && n > 1) {
+    // Fall back to stitching single-term timelines (each then on its own 0-100 scale).
+    const singles = terms.map(t => toPoints(perTerm(t)?.interestOverTime_timelineData, 1))
+    const base = singles.find(s => s.length) || []
+    timeline = base.map((p, k) => ({ ...p, values: singles.map(s => s[k]?.values[0] ?? null) }))
+  }
+  const empty = !timeline.length || timeline.every(p => p.values.every(v => !v))
+  return {
+    geo,
+    name: geoLabel(geo),
+    timeline: empty ? [] : timeline,
+    stats: terms.map((t, i) => statsFor(t, i, empty ? [] : timeline)),
+    regions: toGeo(combined?.interestBySubregion, n),
+    cities: toGeo(combined?.interestByCity, n),
+    related: terms.map(t => {
+      const it = n > 1 ? perTerm(t) : combined
       return {
         term: t,
         queriesTop: toRelated(it?.relatedQueries_top),
@@ -144,54 +119,113 @@ registerJob<Input, TrendsResult>({
         topicsTop: toRelated(it?.relatedTopics_top, true),
         topicsRising: toRelated(it?.relatedTopics_rising, true),
       }
-    })
-    const stats = input.terms.map((t, i) => statsFor(t, i, timeline))
+    }),
+    error: empty ? `Not enough search volume in ${geoLabel(geo)}.` : undefined,
+  }
+}
+
+registerJob<Input, TrendsResult>({
+  tool: 'trends',
+  mode: 'explore',
+  parse: raw => {
+    const terms = Array.isArray(raw.terms) ? parseTerms((raw.terms as string[]).join(',')) : parseTerms(String(raw.terms ?? raw.query ?? ''))
+    if (!terms.length) throw new Error('Enter at least one search term.')
+    const known = new Set(TREND_GEOS.map(g => g.id))
+    const list = Array.isArray(raw.markets) ? (raw.markets as string[]) : [String(raw.geo ?? 'SG')]
+    const markets = [...new Set(list.map(m => String(m).toUpperCase()).filter(m => known.has(m)))].slice(0, MAX_MARKETS)
+    if (!markets.length) throw new Error('Pick at least one market.')
+    return { terms, markets, timeRange: String(raw.timeRange ?? ''), category: String(raw.category ?? ''), context: String(raw.context ?? '').trim() }
+  },
+  label: i => i.terms.join(' vs '),
+  sub: i => [i.markets.map(geoLabel).join(', '), timeRangeLabel(i.timeRange), i.category ? categoryLabel(i.category) : ''].filter(Boolean).join(' · '),
+  cacheKey: i => `${i.terms.map(t => t.toLowerCase()).join('|')}|${i.markets.join(',')}|${i.timeRange}|${i.category}|${i.context}`,
+  run: async (input, ctx) => {
+    if (isMock()) return mockTrendsResult(input, ctx)
+    const n = input.terms.length
+
+    // One run: per market, a combined URL (terms on a shared scale) plus one URL per term for related searches.
+    const urls = input.markets.flatMap(geo => [
+      trendsUrl(input.terms, geo, input.timeRange, input.category),
+      ...(n > 1 ? input.terms.map(t => trendsUrl([t], geo, input.timeRange, input.category)) : []),
+    ])
+    ctx.phase(`Pulling Google Trends for ${input.markets.length} market${input.markets.length > 1 ? 's' : ''}`, 8)
+    const { items } = await runActor<Raw>(
+      'apify~google-trends-scraper',
+      { startUrls: urls.map(url => ({ url })), maxItems: urls.length },
+      { timeoutMs: 300_000, limit: urls.length + 5, label: 'Google Trends scraper', onTick: f => ctx.phase('Pulling Google Trends data', 8 + f * 45) },
+    )
+
+    const byGeo = new Map<string, Raw[]>()
+    for (const it of items) {
+      const k = keyOf(it).geo
+      if (k == null) continue
+      byGeo.set(k, [...(byGeo.get(k) || []), it])
+    }
+    let markets = input.markets.map(geo => buildMarket(geo, input.terms, byGeo.get(geo) || []))
+
+    // Any market the URL run did not cover: retry with plain search terms, which the actor scopes by geo.
+    const missing = markets.filter(m => m.error && m.geo !== 'KR').map(m => m.geo)
+    if (missing.length) {
+      ctx.phase('Retrying markets with no data', 55)
+      const retried = await Promise.all(missing.map(async geo => {
+        try {
+          const { items: its } = await runActor<Raw>(
+            'apify~google-trends-scraper',
+            { searchTerms: n > 1 ? [input.terms.join(','), ...input.terms] : input.terms, isMultiple: n > 1, geo, viewedFrom: geo.toLowerCase(), timeRange: input.timeRange, category: input.category, maxItems: n + 1 },
+            { timeoutMs: 180_000, limit: n + 2, label: 'Google Trends scraper' },
+          )
+          return buildMarket(geo, input.terms, its)
+        } catch {
+          return null
+        }
+      }))
+      markets = markets.map(m => retried.find(r => r && r.geo === m.geo && !r.error) ?? m)
+    }
+
+    const usable = markets.filter(m => !m.error)
+    if (!usable.length) {
+      throw new ScrapeError(`Not enough search volume for ${input.terms.map(t => `"${t}"`).join(', ')} in ${input.markets.map(geoLabel).join(', ')}. Try a broader term, a longer time range or Worldwide.`)
+    }
 
     ctx.phase('Reading the trends with Claude', 70)
-    const series = timeline.map(p => `${p.date}${p.partial ? '*' : ''}: ${p.values.map(v => v ?? '-').join(' / ')}`).join('\n')
+    const step = (len: number) => Math.max(1, Math.ceil(len / 40)) // keep the prompt compact on long ranges
+    const marketBlock = (m: TrendsMarket) => `=== ${m.name.toUpperCase()} ===
+${m.stats.map(s => `${s.term}: average ${s.average ?? 'n/a'}, latest ${s.latest ?? 'n/a'}, recent momentum ${s.momentum ?? 'n/a'}%, peak ${s.peak ? `${s.peak.value} (${s.peak.label})` : 'n/a'}`).join('\n')}
+Interest over time (${input.terms.join(' / ')}):
+${m.timeline.filter((_, k) => k % step(m.timeline.length) === 0 || k === m.timeline.length - 1).map(p => `${p.date}${p.partial ? '*' : ''}: ${p.values.map(v => v ?? '-').join(' / ')}`).join('\n')}
+Top regions: ${m.regions.slice(0, 6).map(r => `${clean(r.name, 40)} ${r.values.join('/')}`).join('; ') || 'n/a'}
+${m.related.map(r => `Rising searches for "${r.term}": ${r.queriesRising.slice(0, 10).map(q => `${clean(q.label, 60)} (${q.formatted})`).join('; ') || 'none'}
+Top searches for "${r.term}": ${r.queriesTop.slice(0, 8).map(q => clean(q.label, 60)).join('; ') || 'none'}`).join('\n')}`
+
     const insights: TrendsInsights = await askJson(
       Insights,
-      `Google Trends data for ${input.terms.map(t => `"${t}"`).join(', ')} in ${geoLabel(input.geo)}, ${timeRangeLabel(input.timeRange).toLowerCase()}${input.category ? `, category ${categoryLabel(input.category)}` : ''}.
-Values are relative search interest, 0-100${n > 1 ? ', on one shared scale across the terms' : ''}. * = period still in progress.
+      `Google Trends data for ${input.terms.map(t => `"${t}"`).join(', ')}, ${timeRangeLabel(input.timeRange).toLowerCase()}${input.category ? `, category ${categoryLabel(input.category)}` : ''}, in ${usable.map(m => m.name).join(', ')}.
+Values are relative search interest, 0-100. Within one market the terms share a scale. Each market is scaled on its own, so compare markets by shape and timing, not by level. * = period still in progress.
+${markets.filter(m => m.error).map(m => `${m.name}: no usable data.`).join(' ')}
 ${contextBlock(input.context)}
-STATS:
-${stats.map(s => `${s.term}: average ${s.average ?? 'n/a'}, latest ${s.latest ?? 'n/a'}, recent momentum ${s.momentum ?? 'n/a'}%, peak ${s.peak ? `${s.peak.value} (${s.peak.label})` : 'n/a'}`).join('\n')}
-
-INTEREST OVER TIME (${input.terms.join(' / ')}):
-${series}
-
-TOP REGIONS: ${regions.slice(0, 8).map(r => `${clean(r.name, 40)} ${r.values.join('/')}`).join('; ') || 'n/a'}
-
-${related.map(r => `RELATED TO "${r.term}"
-Rising searches: ${r.queriesRising.slice(0, 12).map(q => `${clean(q.label, 60)} (${q.formatted})`).join('; ') || 'none'}
-Top searches: ${r.queriesTop.slice(0, 12).map(q => clean(q.label, 60)).join('; ') || 'none'}
-Rising topics: ${r.topicsRising.slice(0, 8).map(q => `${clean(q.label, 60)} (${q.formatted})`).join('; ') || 'none'}`).join('\n\n')}
+${usable.map(marketBlock).join('\n\n')}
 
 Write for a digital agency planning content, SEO and paid search. Be specific: cite dates, numbers and actual related searches. Do not invent search terms that are not in the data for keywordIdeas.`,
-      { maxTokens: 6000 },
+      { maxTokens: 8000 },
     )
 
     const result: TrendsResult = {
       terms: input.terms,
-      geo: input.geo,
-      geoName: geoLabel(input.geo),
+      markets,
       timeRange: input.timeRange,
       timeRangeLabel: timeRangeLabel(input.timeRange),
       category: input.category ? categoryLabel(input.category) : undefined,
-      timeline,
-      stats,
-      regions,
-      cities,
-      related,
       insights,
     }
-    const lead = [...stats].sort((a, b) => (b.average ?? -1) - (a.average ?? -1))[0]
-    const rising = related.reduce((s, r) => s + r.queriesRising.length, 0)
+    const first = usable[0]
+    const lead = [...first.stats].sort((a, b) => (b.average ?? -1) - (a.average ?? -1))[0]
+    const rising = usable.reduce((s, m) => s + m.related.reduce((t, r) => t + r.queriesRising.length, 0), 0)
+    const where = usable.length > 1 ? `${usable.length} markets` : first.name
     return {
       result,
       headline: n > 1
-        ? `${lead.term} leads (avg ${lead.average ?? '—'}) · ${rising} rising searches`
-        : `avg ${lead.average ?? '—'} · ${lead.direction}${lead.momentum != null ? ` ${lead.momentum > 0 ? '+' : ''}${lead.momentum}%` : ''} · ${rising} rising searches`,
+        ? `${lead.term} leads in ${first.name} · ${where} · ${rising} rising searches`
+        : `${where} · ${lead.direction}${lead.momentum != null ? ` ${lead.momentum > 0 ? '+' : ''}${lead.momentum}%` : ''} in ${first.name} · ${rising} rising searches`,
     }
   },
 })

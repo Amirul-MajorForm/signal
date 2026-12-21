@@ -402,6 +402,8 @@ export interface TrendsInsights {
   summary: string
   momentum: string
   seasonality: string
+  /** One line per market, when several were pulled */
+  marketNotes?: { market: string; note: string }[]
   peaks: { when: string; likelyCause: string }[]
   opportunities: { idea: string; rationale: string }[]
   contentIdeas: string[]
@@ -409,17 +411,42 @@ export interface TrendsInsights {
   watchouts: string[]
 }
 
-export interface TrendsResult {
-  terms: string[]
+/** One market's data. Terms share a 0-100 scale within a market; each market is scaled on its own. */
+export interface TrendsMarket {
   geo: string
-  geoName: string
-  timeRange: string
-  timeRangeLabel: string
-  category?: string
+  name: string
   timeline: TrendPoint[]
   stats: TermStats[]
   regions: { name: string; values: (number | null)[] }[]
   cities: { name: string; values: (number | null)[] }[]
   related: TermRelated[]
+  /** Set when Google returned nothing usable for this market */
+  error?: string
+}
+
+export interface TrendsResult {
+  terms: string[]
+  markets: TrendsMarket[]
+  timeRange: string
+  timeRangeLabel: string
+  category?: string
   insights: TrendsInsights
+}
+
+/** Runs saved before multi-market support stored one market at the top level. */
+export interface LegacyTrendsResult extends Omit<TrendsResult, 'markets'> {
+  markets?: TrendsMarket[]
+  geo: string
+  geoName: string
+  timeline: TrendPoint[]
+  stats: TermStats[]
+  regions: TrendsMarket['regions']
+  cities: TrendsMarket['cities']
+  related: TermRelated[]
+}
+
+export function trendsMarkets(r: TrendsResult | LegacyTrendsResult): TrendsMarket[] {
+  if (r.markets?.length) return r.markets
+  const l = r as LegacyTrendsResult
+  return [{ geo: l.geo, name: l.geoName, timeline: l.timeline, stats: l.stats, regions: l.regions, cities: l.cities, related: l.related }]
 }

@@ -519,6 +519,28 @@ a.src:hover { background: var(--surface-hover); text-decoration: none; }
 @media (max-width: 900px) { .pillar-overview { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 @media (max-width: 768px) { .pillar-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .pillar-row .delta { grid-column: 2 / -1; text-align: left; } }
 
+
+/* ── Multi-select picker ──────────────────────────────── */
+.picker { position: relative; }
+.picker-trigger { text-align: left; cursor: pointer; display: flex; align-items: center; padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.picker-panel {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: max(100%, 260px);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-tile); box-shadow: var(--shadow-tooltip);
+  padding: 8px; display: flex; flex-direction: column; gap: 6px; transform-origin: top left; animation: picker-in 0.14s ease-out;
+}
+@keyframes picker-in { from { opacity: 0; transform: scale(0.98) translateY(-2px); } to { opacity: 1; transform: none; } }
+.picker-meta { font-size: 11px; color: var(--text-muted); padding: 0 4px; }
+.picker-list { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.picker-option { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; color: var(--text-primary); transition: background 0.12s; }
+.picker-option:hover, .picker-option:focus-visible { background: var(--surface-hover); outline: none; }
+.picker-option.on { color: var(--accent); font-weight: 600; }
+.picker-option.disabled { color: var(--text-muted); cursor: not-allowed; }
+.picker-check { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--border-strong); display: inline-grid; place-items: center; font-size: 11px; flex-shrink: 0; }
+.picker-option.on .picker-check { background: var(--accent); border-color: var(--accent); color: #fff; }
+.picker-empty { padding: 8px; font-size: 12px; color: var(--text-muted); }
+
 /* ── Responsive ───────────────────────────────────────── */
 @media (max-width: 1100px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

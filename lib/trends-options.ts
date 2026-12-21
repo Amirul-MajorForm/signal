@@ -23,19 +23,32 @@ export const TREND_CATEGORIES: { id: string; label: string }[] = [
   { id: '3', label: 'Arts & Entertainment' },
 ]
 
-export const TREND_GEOS: { id: string; label: string }[] = [
-  { id: 'SG', label: 'Singapore' },
-  { id: 'MY', label: 'Malaysia' },
-  { id: 'ID', label: 'Indonesia' },
-  { id: 'PH', label: 'Philippines' },
-  { id: 'TH', label: 'Thailand' },
-  { id: 'VN', label: 'Vietnam' },
-  { id: 'HK', label: 'Hong Kong' },
-  { id: 'AU', label: 'Australia' },
-  { id: 'GB', label: 'United Kingdom' },
-  { id: 'US', label: 'United States' },
-  { id: '', label: 'Worldwide' },
+/** Markets: Worldwide first, then alphabetical. Asia Pacific plus the UK and US. */
+const MARKETS: { id: string; label: string }[] = [
+  { id: 'AU', label: 'Australia' }, { id: 'BD', label: 'Bangladesh' }, { id: 'BN', label: 'Brunei' }, { id: 'KH', label: 'Cambodia' },
+  { id: 'CN', label: 'China' }, { id: 'FJ', label: 'Fiji' }, { id: 'HK', label: 'Hong Kong' }, { id: 'IN', label: 'India' },
+  { id: 'ID', label: 'Indonesia' }, { id: 'JP', label: 'Japan' }, { id: 'LA', label: 'Laos' }, { id: 'MO', label: 'Macau' },
+  { id: 'MY', label: 'Malaysia' }, { id: 'MV', label: 'Maldives' }, { id: 'MN', label: 'Mongolia' }, { id: 'MM', label: 'Myanmar' },
+  { id: 'NP', label: 'Nepal' }, { id: 'NZ', label: 'New Zealand' }, { id: 'PK', label: 'Pakistan' }, { id: 'PG', label: 'Papua New Guinea' },
+  { id: 'PH', label: 'Philippines' }, { id: 'SG', label: 'Singapore' }, { id: 'KR', label: 'South Korea' }, { id: 'LK', label: 'Sri Lanka' },
+  { id: 'TW', label: 'Taiwan' }, { id: 'TH', label: 'Thailand' }, { id: 'TL', label: 'Timor-Leste' }, { id: 'GB', label: 'United Kingdom' },
+  { id: 'US', label: 'United States' }, { id: 'VN', label: 'Vietnam' },
 ]
+export const TREND_GEOS: { id: string; label: string }[] = [
+  { id: '', label: 'Worldwide' },
+  ...MARKETS.sort((a, b) => a.label.localeCompare(b.label)),
+]
+
+/** Per run. Each market is a separate Google request, and more than 5 lines on one chart stops being readable. */
+export const MAX_MARKETS = 5
+
+/** Google Trends Explore URL for one market. The actor accepts these, one market each, in a single run. */
+export function trendsUrl(terms: string[], geo: string, timeRange: string, category: string) {
+  const q = new URLSearchParams({ q: terms.join(','), date: timeRange || 'today 12-m', hl: 'en' })
+  if (geo) q.set('geo', geo)
+  if (category) q.set('cat', category)
+  return `https://trends.google.com/trends/explore?${q}`
+}
 
 export const timeRangeLabel = (id: string) => TREND_TIME_RANGES.find(t => t.id === id)?.label ?? 'Past 12 months'
 export const geoLabel = (id: string) => TREND_GEOS.find(g => g.id === id)?.label ?? (id || 'Worldwide')
