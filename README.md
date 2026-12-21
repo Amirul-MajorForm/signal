@@ -15,13 +15,12 @@ The UI follows `DESIGN.md` (MajorView design language).
 ## Deploy on Railway
 
 1. Create a service from this repo. Railway reads `railway.json`.
-2. Add a **volume** mounted at `/data`.
+2. Add a **volume** to the service, mount path `/data`. Signal detects it automatically (Railway sets `RAILWAY_VOLUME_MOUNT_PATH`) and saves runs there, even if `DATA_DIR` is unset or wrong. Without a volume, runs are lost on every deploy and the app shows a warning.
 3. Set variables:
    - `ANTHROPIC_API_KEY`
    - `APIFY_TOKEN`
-   - `DATA_DIR=/data` (without this, saved runs are lost on every redeploy)
    - optional: `RAPIDAPI_KEY` (TikTok profile fallback for regional accounts), `CLAUDE_MODEL`, `CLAUDE_FAST_MODEL`
-4. `GET /api/health` shows which keys are set and whether storage is persistent.
+4. `GET /api/health` shows which keys are set, where runs are saved, whether that survives a redeploy, and how many runs are saved.
 
 There is no login. The URL is the only protection, so keep it within the team.
 

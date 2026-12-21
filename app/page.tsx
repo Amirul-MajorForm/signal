@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Topbar } from '@/components/Shell'
+import { StorageWarning } from '@/components/StorageWarning'
 import { Card, Empty, ErrorPanel, Skeleton } from '@/components/ui'
 import { RunRow, startRunApi, useRuns } from '@/components/run'
 import { BrandForm } from '@/components/brand'
@@ -56,6 +57,7 @@ export default function Home() {
     <>
       <Topbar title="Overview" sub="MajorForm intelligence suite" />
       <div className="content">
+        <StorageWarning />
         <div>
           <TypedGreeting />
           <p className="intro">

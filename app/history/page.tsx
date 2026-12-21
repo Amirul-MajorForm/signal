@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { Topbar } from '@/components/Shell'
+import { StorageWarning } from '@/components/StorageWarning'
 import { Card, Chip, Skeleton } from '@/components/ui'
 import { DataTable } from '@/components/DataTable'
 import { runHref, useRuns } from '@/components/run'
@@ -25,6 +26,7 @@ export default function History() {
     <>
       <Topbar title="Run history" sub="Every saved run, newest first. Click a row to reopen it." />
       <div className="content">
+        <StorageWarning />
         <Card flush>
           <div className="row" style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)', gap: 10 }}>
             <div className="chips">

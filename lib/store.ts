@@ -1,12 +1,43 @@
-// Saved runs, one JSON file per run in DATA_DIR/runs (same approach as ai-visibility-audit).
-// On Railway, mount a volume at /data and set DATA_DIR=/data so runs survive redeploys.
+// Saved runs, one JSON file per run in <data dir>/runs (same approach as ai-visibility-audit).
+// Runs only survive a redeploy if that folder is on a Railway volume. Railway sets
+// RAILWAY_VOLUME_MOUNT_PATH when a volume is attached, so we save there automatically,
+// even if DATA_DIR is missing or points somewhere else.
 import { mkdir, readdir, readFile, rm, writeFile, rename } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { Run, RunMeta } from './types'
 
-export const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data')
+const VOLUME = process.env.RAILWAY_VOLUME_MOUNT_PATH ? resolve(process.env.RAILWAY_VOLUME_MOUNT_PATH) : null
+const ON_RAILWAY = Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID)
+const requested = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : null
+const inside = (dir: string, parent: string) => dir === parent || dir.startsWith(parent + '/')
+
+export const DATA_DIR =
+  VOLUME ? (requested && inside(requested, VOLUME) ? requested : VOLUME) : requested || join(process.cwd(), 'data')
 const RUNS_DIR = join(DATA_DIR, 'runs')
+
+if (VOLUME && requested && !inside(requested, VOLUME)) {
+  console.warn(`[store] DATA_DIR=${process.env.DATA_DIR} is not on the Railway volume (${VOLUME}). Saving runs to the volume instead.`)
+}
+if (ON_RAILWAY && !VOLUME) {
+  console.warn('[store] No Railway volume is attached. Saved runs will be lost on the next deploy or restart.')
+}
+
+/** Where runs are saved, and whether that survives a redeploy. */
+export function storageInfo() {
+  const persistent = VOLUME ? true : !ON_RAILWAY // a local machine keeps its disk; a Railway container without a volume does not
+  return {
+    dir: DATA_DIR,
+    platform: ON_RAILWAY ? 'railway' : 'local',
+    volume: VOLUME,
+    persistent,
+    note: VOLUME
+      ? `Saved on the Railway volume at ${VOLUME}. Runs survive redeploys and restarts.`
+      : ON_RAILWAY
+        ? 'No Railway volume attached: runs are saved inside the container and are lost on every redeploy or restart.'
+        : `Saved on this machine at ${DATA_DIR}.`,
+  }
+}
 
 interface StoreState {
   loaded: Promise<void> | null
@@ -121,4 +152,10 @@ export async function findCached(cacheKey: string, maxAgeMs: number): Promise<Ru
 export function evictLive(id: string) {
   const r = state.live.get(id)
   if (r && r.status !== 'running' && !r.ephemeral) state.live.delete(id)
+}
+
+/** Number of saved runs on disk (for the health check). */
+export async function savedCount() {
+  await ensureLoaded()
+  return state.meta.size
 }
