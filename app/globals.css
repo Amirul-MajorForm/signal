@@ -1,16 +1,16 @@
 /* Signal design system. Tokens copied from DESIGN.md (MajorView design language). */
 
 :root {
-  /* neutrals: light */
-  --bg: #edf2f7;
+  /* neutrals: light (warm) */
+  --bg: #f4f2ee;
   --surface: #ffffff;
-  --surface-hover: #f8fafc;
-  --surface-alt: #f1f5f9;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #94a3b8;
+  --surface-hover: #faf8f5;
+  --surface-alt: #f1eee9;
+  --border: #e6e2db;
+  --border-strong: #d3cdc3;
+  --text-primary: #1f1d1a;
+  --text-secondary: #57534e;
+  --text-muted: #8f8a83;
 
   /* brand accent (Blue default) */
   --accent: #2563eb;
@@ -72,15 +72,15 @@
 }
 
 [data-theme="dark"] {
-  --bg: #080d1a;
-  --surface: #111827;
-  --surface-hover: #1a2235;
-  --surface-alt: #162032;
-  --border: #1f2d45;
-  --border-strong: #2d3f5a;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --bg: #1a1917;
+  --surface: #242320;
+  --surface-hover: #2c2a27;
+  --surface-alt: #2b2926;
+  --border: #383532;
+  --border-strong: #4a4642;
+  --text-primary: #f3f1ec;
+  --text-secondary: #b4afa6;
+  --text-muted: #8a857d;
   --accent: #3b82f6;
   --accent-light: #1e3a5f;
   --chart: #60a5fa;
@@ -128,6 +128,7 @@ p { margin: 0; }
 
 /* ── Shell ────────────────────────────────────────────── */
 .shell { display: flex; min-height: 100vh; }
+.sidebar, .sb-item, .sb-logo-mark { transition: background-color 0.3s ease, color 0.3s ease; }
 .sidebar {
   position: fixed; inset: 0 auto 0 0; width: 240px; z-index: 40;
   background: var(--sb-bg); color: var(--sb-text);
@@ -296,7 +297,7 @@ button.chip:hover { border-color: var(--border-strong); }
 .text-good { color: var(--good); } .text-bad { color: var(--bad); } .text-warn { color: var(--warn); }
 
 /* platform badges */
-.plat { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--r-badge); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
+.plat { display: inline-flex; align-items: center; white-space: nowrap; padding: 2px 7px; border-radius: var(--r-badge); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
 .plat-meta { background: #e8f0fe; color: #1877F2; }
 .plat-tiktok { background: #f0f0f0; color: #010101; }
 .plat-google { background: #fce8e6; color: #EA4335; }

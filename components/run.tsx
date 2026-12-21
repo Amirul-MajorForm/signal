@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Run, RunMeta } from '@/lib/types'
 import { ago } from '@/lib/format'
 import { modeLabel, toolById } from '@/lib/tools-meta'
+import { themeForPath } from '@/lib/themes'
 import { Skeleton } from './ui'
 
 export async function startRunApi(tool: string, mode: string, input: Record<string, unknown>, fresh = false): Promise<{ id: string; cached: boolean }> {
@@ -133,7 +134,7 @@ export function StatusTag({ r }: { r: Pick<RunMeta, 'status' | 'createdAt'> }) {
 export function RunRow({ r, showTool }: { r: RunMeta; showTool?: boolean }) {
   const edge = r.status === 'error' ? 'edge-bad' : r.status === 'running' ? '' : 'edge-neutral'
   return (
-    <Link href={runHref(r)} className={`alert ${edge}`}>
+    <Link href={runHref(r)} className={`alert ${edge}`} data-accent={themeForPath(toolById(r.tool)?.href ?? '/')}>
       <div className="alert-body">
         <div className="alert-top">
           <span className="pill">{showTool ? `${toolById(r.tool)?.name ?? r.tool} · ` : ''}{modeLabel(r.tool, r.mode)}</span>

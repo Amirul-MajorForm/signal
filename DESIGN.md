@@ -130,6 +130,23 @@ Fonts (Google Fonts):
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 ```
 
+#### Neutral options
+
+The neutrals above are the **cool** set. Signal uses a **warm** set (cream and warm greys, closer to Claude's palette). Either is fine; pick one per product and keep it.
+
+```css
+:root {                      /* warm, light */
+  --bg: #f4f2ee; --surface: #ffffff; --surface-hover: #faf8f5; --surface-alt: #f1eee9;
+  --border: #e6e2db; --border-strong: #d3cdc3;
+  --text-primary: #1f1d1a; --text-secondary: #57534e; --text-muted: #8f8a83;
+}
+[data-theme="dark"] {        /* warm, dark */
+  --bg: #1a1917; --surface: #242320; --surface-hover: #2c2a27; --surface-alt: #2b2926;
+  --border: #383532; --border-strong: #4a4642;
+  --text-primary: #f3f1ec; --text-secondary: #b4afa6; --text-muted: #8a857d;
+}
+```
+
 ### 4.2 The same tokens as a JS theme object
 
 ```js
@@ -147,16 +164,29 @@ export const DARK = {
 };
 ```
 
-### 4.3 Accent themes (one per brand, client or workspace)
+### 4.3 Accent themes (options)
 
-The accent drives the logo gradient, selected controls, the sorted table header, highlights and the main chart series. The sidebar gets a matching dark tint so it's always clear which brand is open.
+These are **options, not rules**. Pick one theme per product, brand, client, workspace or section, whatever helps people tell where they are. The accent drives the logo gradient, the favicon, selected controls, the sorted table header, highlights and the main chart series. The sidebar gets a matching dark tint. Neutrals and status colours never change with the theme.
 
-| Theme | accent (light / dark) | accentLight (light / dark) | gradient | sidebar bg / hover / active / text / label / accent |
-|---|---|---|---|---|
-| Blue (default) | #2563eb / #3b82f6 | #dbeafe / #1e3a5f | #2563eb to #7c3aed | #0d1f35 / #152a42 / #1d3659 / #7099be / #3d6080 / #3b82f6 |
-| Plum | #7c3aed / #a78bfa | #ede9fe / #3b2a5c | #7c3aed to #c026d3 | #23123a / #2e1a4b / #3c2461 / #b39ad6 / #7a5ea3 / #a78bfa |
-| Green | #059669 / #34d399 | #d1fae5 / #164032 | #059669 to #0d9488 | #0f2618 / #163423 / #1f4630 / #86b89a / #4b7d5e / #34d399 |
-| Teal | #0d9488 / #2dd4bf | #ccfbf1 / #134e4a | #0d9488 to #0891b2 | #0b2729 / #113538 / #17464a / #7fb8b6 / #477a79 / #2dd4bf |
+Every theme below passes WCAG AA: accent text is at least 4.5:1 on white and on its own tint (and the dark-mode step on the dark surface), sidebar text is at least 4.5:1, and sidebar labels are at least 3:1. Add a theme by following the same structure and running the same checks.
+
+| Theme | accent (light / dark) | accentLight (light / dark) | gradient | sidebar bg / hover / active / text / label / accent | Used in Signal for |
+|---|---|---|---|---|---|
+| Clay | #a84b28 / #e8916f | #fbeae2 / #45291d | #e07a52 to #b4442a | #2b1b14 / #3e271d / #513326 / #d8b5a6 / #9a7a6c / #e8916f | Overview (base) |
+| Amber | #92650a / #e0b04a | #fbf1d4 / #3d3014 | #e0a82e to #b7791f | #261e0c / #392d12 / #4b3b18 / #d6c08f / #968356 / #e0b04a | Google Reviews |
+| Blue | #2160d8 / #6ea2f7 | #dce8fd / #1c3456 | #2563eb to #7c3aed | #0d1f35 / #172c48 / #20395c / #9dbbdc / #6584a6 / #6ea2f7 | Google Search |
+| Green | #0b7a4b / #45cf8f | #d4f4e3 / #173e2c | #10b981 to #047857 | #0f2618 / #143724 / #1a4830 / #9ccbac / #6a9a7a / #45cf8f | Google Trends |
+| Cyan | #0b6f86 / #3fcde3 | #d2f3f9 / #153f49 | #22c3dc to #0b6f86 | #0a2229 / #0f333c / #15444e / #94cbd6 / #5f95a1 / #3fcde3 | TikTok |
+| Plum | #7a35d6 / #b89bf8 | #efe6fd / #382858 | #7c3aed to #c026d3 | #23123a / #32204d / #412d60 / #c3aee0 / #8d77b3 / #b89bf8 | Instagram |
+| Rose | #c0215b / #f27aa6 | #fde6ef / #4a1c30 | #f43f5e to #be185d | #2a0f1c / #3e1a2a / #522438 / #dbaabf / #a07487 / #f27aa6 | Competitor Ads |
+| Indigo | #4b44d6 / #9a98f7 | #e6e6fd / #2c2a5e | #6366f1 to #4338ca | #15132e / #222042 / #302e56 / #b3b1e0 / #7d7bb0 / #9a98f7 | Brand reports |
+| Slate | #475569 / #a5b4c8 | #e8ecf1 / #2a3340 | #64748b to #334155 | #151b23 / #232a34 / #323a44 / #aeb8c6 / #7a8596 / #a5b4c8 | Run history |
+
+Hover and active sidebar shades are the sidebar background mixed 10% and 20% towards the sidebar accent. The values live in code in `lib/themes.ts`; this table mirrors them.
+
+**How Signal uses them:** each section has its own theme, so the whole shell (sidebar tint, accent, logo, favicon) changes as you move between tools. Lists that mix tools (the Overview tool cards, run lists) tint each item with its tool's theme, so the colour also works as wayfinding. Another product could just as well use a single theme throughout.
+
+**Earlier set:** the original Blue, Plum, Green and Teal themes (accents #2563eb, #7c3aed, #059669, #0d9488) are still valid choices. Green and Teal as originally specified reach only about 3.7:1 for small accent text on white (AA needs 4.5:1), so prefer the adjusted values above when the accent is used for text.
 
 ### 4.4 Platform badges (if the app shows ad platforms)
 
@@ -344,7 +374,7 @@ The accent drives the logo gradient, selected controls, the sorted table header,
 ## 12. Do / don't checklist
 
 **Do**
-- Use only the tokens above; one accent per brand or client.
+- Use only the tokens above. Pick an accent theme from 4.3 (or add one with the same checks) per brand, client, workspace or section.
 - Lead each view with the number that matters and the action it implies.
 - Use tabs or segmented controls to split content.
 - Show deltas with ▲▼ coloured by good or bad.

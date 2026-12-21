@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { SINGLE_TOOLS } from '@/lib/tools-meta'
+import { faviconSvg, themeForPath } from '@/lib/themes'
 import {
   IconAds, IconHistory, IconReport, IconHome, IconInstagram, IconMenu, IconMoon, IconSearch, IconStar, IconSun, IconTikTok, IconTrends, LogoMark,
 } from './icons'
@@ -20,6 +21,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
 
   useEffect(() => setOpen(false), [path])
+  // Each section has its own colour: sidebar tint, accent, logo and favicon follow the page.
+  useEffect(() => {
+    const id = themeForPath(path)
+    document.documentElement.dataset.accent = id
+    const link = document.getElementById('favicon') as HTMLLinkElement | null
+    if (link) link.href = `data:image/svg+xml,${encodeURIComponent(faviconSvg(id))}`
+  }, [path])
   useEffect(() => {
     setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
   }, [])

@@ -9,6 +9,7 @@ import { RunRow, startRunApi, useRuns } from '@/components/run'
 import { BrandForm } from '@/components/brand'
 import type { Launch } from '@/components/ToolPage'
 import { SINGLE_TOOLS } from '@/lib/tools-meta'
+import { themeForPath } from '@/lib/themes'
 
 function greetingText() {
   const h = new Date().getHours()
@@ -63,7 +64,7 @@ export default function Home() {
           </p>
         </div>
 
-        <section className="card" style={{ borderLeft: '4px solid var(--accent)' }}>
+        <section className="card" style={{ borderLeft: '4px solid var(--accent)' }} data-accent={themeForPath('/brand')}>
           <div className="card-head">
             <div>
               <h2 className="card-title">Brand report</h2>
@@ -80,7 +81,7 @@ export default function Home() {
           {SINGLE_TOOLS.map(t => {
             const n = runs?.filter(r => r.tool === t.id).length ?? 0
             return (
-              <Link key={t.id} href={t.href} className="alert" title={t.description}>
+              <Link key={t.id} href={t.href} className="alert" title={t.description} data-accent={themeForPath(t.href)}>
                 <div className="alert-body">
                   <div className="alert-top"><span className={`plat plat-${t.platform}`}>{PLATFORM_LABEL[t.platform ?? 'google']}</span><span className="ellipsis">{t.modes.map(m => m.label).join(' · ')}</span></div>
                   <div className="alert-name">{t.name}</div>
