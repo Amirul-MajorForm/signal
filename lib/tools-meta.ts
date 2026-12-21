@@ -18,6 +18,12 @@ export const TOOLS: ToolMeta[] = [
     modes: [{ id: 'serp', label: 'Search results', hint: 'Organic and paid results for a keyword' }],
   },
   {
+    id: 'trends', name: 'Google Trends', href: '/trends',
+    description: 'How search interest moves over time, where it is highest, and the searches rising fastest.',
+    platform: 'google',
+    modes: [{ id: 'explore', label: 'Trends', hint: 'Search interest for up to 5 terms, compared on one scale' }],
+  },
+  {
     id: 'tiktok', name: 'TikTok', href: '/tiktok',
     description: 'What is getting views for a hashtag, keyword or account, or a deep dive into one profile.',
     platform: 'tiktok',

@@ -5,11 +5,11 @@ import { usePathname } from 'next/navigation'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { SINGLE_TOOLS } from '@/lib/tools-meta'
 import {
-  IconAds, IconHistory, IconReport, IconHome, IconInstagram, IconMenu, IconMoon, IconSearch, IconStar, IconSun, IconTikTok, LogoMark,
+  IconAds, IconHistory, IconReport, IconHome, IconInstagram, IconMenu, IconMoon, IconSearch, IconStar, IconSun, IconTikTok, IconTrends, LogoMark,
 } from './icons'
 
 const ICONS: Record<string, (p: object) => ReactNode> = {
-  reviews: IconStar, search: IconSearch, tiktok: IconTikTok, instagram: IconInstagram, ads: IconAds,
+  reviews: IconStar, search: IconSearch, trends: IconTrends, tiktok: IconTikTok, instagram: IconInstagram, ads: IconAds,
 }
 
 const NavCtx = createContext<{ open: () => void }>({ open: () => {} })

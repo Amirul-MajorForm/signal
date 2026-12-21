@@ -1,6 +1,6 @@
 // Shared types for every tool. Server handlers produce these; pages render them.
 
-export type ToolId = 'reviews' | 'search' | 'tiktok' | 'instagram' | 'ads' | 'brand'
+export type ToolId = 'reviews' | 'search' | 'tiktok' | 'instagram' | 'ads' | 'brand' | 'trends'
 
 export type RunStatus = 'running' | 'complete' | 'error'
 
@@ -366,4 +366,60 @@ export interface BrandReportResult {
   report?: BrandReport
   /** Set when the tools ran but the final write-up failed */
   reportError?: string
+}
+
+// ── Google Trends ────────────────────────────────────────────
+export interface TrendPoint {
+  /** ISO date of the period start */
+  date: string
+  label: string
+  /** One value per term, 0-100 on a shared scale; null where Google has no data */
+  values: (number | null)[]
+  partial?: boolean
+}
+
+export interface RelatedItem { label: string; value: number; formatted: string; kind?: string }
+
+export interface TermStats {
+  term: string
+  average: number | null
+  latest: number | null
+  /** Recent periods vs the earlier periods, as a % change */
+  momentum: number | null
+  direction: 'rising' | 'falling' | 'steady' | 'no data'
+  peak: { label: string; value: number } | null
+}
+
+export interface TermRelated {
+  term: string
+  queriesTop: RelatedItem[]
+  queriesRising: RelatedItem[]
+  topicsTop: RelatedItem[]
+  topicsRising: RelatedItem[]
+}
+
+export interface TrendsInsights {
+  summary: string
+  momentum: string
+  seasonality: string
+  peaks: { when: string; likelyCause: string }[]
+  opportunities: { idea: string; rationale: string }[]
+  contentIdeas: string[]
+  keywordIdeas: string[]
+  watchouts: string[]
+}
+
+export interface TrendsResult {
+  terms: string[]
+  geo: string
+  geoName: string
+  timeRange: string
+  timeRangeLabel: string
+  category?: string
+  timeline: TrendPoint[]
+  stats: TermStats[]
+  regions: { name: string; values: (number | null)[] }[]
+  cities: { name: string; values: (number | null)[] }[]
+  related: TermRelated[]
+  insights: TrendsInsights
 }

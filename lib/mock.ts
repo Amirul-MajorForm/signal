@@ -2,7 +2,7 @@
 import type { JobContext } from './runner'
 import type {
   AdvertiserLookupResult, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, MetaPageSummary,
-  ProfileResult, ReviewsResult, SearchResult, SerpResult, SocialInsight, SocialItem,
+  ProfileResult, ReviewsResult, SearchResult, SerpResult, SocialInsight, SocialItem, TrendsResult,
 } from './types'
 
 export const isMock = () => process.env.USE_MOCK === 'true'
@@ -387,4 +387,71 @@ export async function mockBrandReport(brand: string): Promise<import('./types').
       { action: 'Add a "no hard selling" line to search ads', channel: 'google', impact: 'low', effort: 'low', why: 'Differentiator competitors cannot claim' },
     ],
   }
+}
+
+// ── Google Trends ────────────────────────────────────────────
+export async function mockTrendsResult(input: { terms: string[]; geo: string; timeRange: string; category: string }, ctx?: JobContext) {
+  await fakeProgress(ctx, 'Pulling Google Trends data', 'Reading the trends with Claude')
+  const { geoLabel, timeRangeLabel, categoryLabel } = await import('./trends-options')
+  seed = 17
+  const n = input.terms.length
+  const start = new Date('2025-12-21T00:00:00Z').getTime()
+  const shapes = [
+    (k: number) => 55 + 25 * Math.sin((k / 52) * Math.PI * 2 - 1) + k * 0.35, // seasonal, growing
+    (k: number) => 40 + 10 * Math.sin((k / 52) * Math.PI * 4) - k * 0.2, // twice-yearly, fading
+    (k: number) => 22 + (k > 30 && k < 36 ? 45 : 0) + k * 0.1, // one spike
+    (k: number) => 30 + 6 * Math.cos((k / 52) * Math.PI * 2),
+    (k: number) => 15 + k * 0.5,
+  ]
+  const timeline = Array.from({ length: 52 }, (_, k) => {
+    const d = new Date(start + k * 7 * 86_400_000)
+    return {
+      date: d.toISOString().slice(0, 10),
+      label: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+      values: input.terms.map((_, i) => Math.max(0, Math.min(100, Math.round(shapes[i % 5](k) + (rnd() - 0.5) * 8)))),
+      partial: k === 51 ? true : undefined,
+    }
+  })
+  const max = Math.max(...timeline.flatMap(p => p.values))
+  timeline.forEach(p => (p.values = p.values.map(v => Math.round((v / max) * 100))))
+  const stats = input.terms.map((term, i) => {
+    const vals = timeline.filter(p => !p.partial).map(p => p.values[i])
+    const avg = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length)
+    const recent = vals.slice(-13), before = vals.slice(-26, -13)
+    const m = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length
+    const momentum = Math.round(((m(recent) - m(before)) / m(before)) * 100)
+    const pk = vals.indexOf(Math.max(...vals))
+    return { term, average: avg, latest: vals[vals.length - 1], momentum, direction: (momentum > 10 ? 'rising' : momentum < -10 ? 'falling' : 'steady') as 'rising' | 'falling' | 'steady', peak: { label: timeline[pk].label, value: vals[pk] } }
+  })
+  const regionNames = ['Central', 'North-East', 'East', 'West', 'North']
+  const related = input.terms.map(term => ({
+    term,
+    queriesTop: [`${term} price`, `${term} singapore`, `best ${term}`, `${term} near me`, `${term} review`, `${term} before and after`].map((label, i) => ({ label, value: 100 - i * 14, formatted: String(100 - i * 14) })),
+    queriesRising: [`${term} promo december`, `${term} for men`, `${term} side effects`, `is ${term} worth it`, `${term} vs alternatives`].map((label, i) => ({ label, value: i === 0 ? 5000 : 900 - i * 150, formatted: i === 0 ? 'Breakout' : `+${900 - i * 150}%` })),
+    topicsTop: [{ label: 'Skin care', kind: 'Topic' }, { label: 'Dermatology', kind: 'Field of study' }, { label: 'Clinic', kind: 'Topic' }].map((t, i) => ({ ...t, value: 100 - i * 20, formatted: String(100 - i * 20) })),
+    topicsRising: [{ label: 'Collagen', kind: 'Topic' }, { label: 'Korean skincare', kind: 'Topic' }].map((t, i) => ({ ...t, value: 400 - i * 100, formatted: `+${400 - i * 100}%` })),
+  }))
+  const result: TrendsResult = {
+    terms: input.terms, geo: input.geo, geoName: geoLabel(input.geo), timeRange: input.timeRange, timeRangeLabel: timeRangeLabel(input.timeRange),
+    category: input.category ? categoryLabel(input.category) : undefined,
+    timeline, stats,
+    regions: regionNames.map((name, r) => ({ name, values: input.terms.map((_, i) => Math.max(5, 100 - r * 17 - i * 9)) })),
+    cities: [],
+    related,
+    insights: {
+      summary: `${input.terms[0]} has the most search interest, peaking mid-year before easing off.${n > 1 ? ` ${input.terms.slice(1).join(' and ')} sit well below it${n > 2 ? `, with one short spike for ${input.terms[2]} in August` : ''}.` : ''}`,
+      momentum: stats.map(st => `${st.term} is ${st.momentum >= 0 ? 'up' : 'down'} ${Math.abs(st.momentum)}%`).join(', ') + ' in the last quarter versus the one before.',
+      seasonality: 'A clear yearly cycle: low in March to May, rising from September, peaking in the first two weeks of December.',
+      peaks: [{ when: 'Early December', likelyCause: 'Year-end parties and festive gifting' }, { when: 'Late July', likelyCause: 'Unclear; possibly a viral social post' }],
+      opportunities: [
+        { idea: 'Start festive campaigns in late October', rationale: 'Interest starts rising about 6 weeks before the December peak; early ads buy cheaper attention.' },
+        { idea: 'Answer the "is it worth it" question', rationale: '"is it worth it" is a fast-rising search with no clear answer page.' },
+        { idea: 'Target the Central region first', rationale: 'Central has the highest relative interest, about 1.4x the East.' },
+      ],
+      contentIdeas: ['A "worth it or not" honest review', 'Side effects explained by a doctor', 'Price breakdown for December promos', 'A guide written for men', 'Head-to-head vs the alternatives'],
+      keywordIdeas: related[0].queriesRising.map(q => q.label).concat(related[0].queriesTop.slice(0, 3).map(q => q.label)),
+      watchouts: ['Values are relative, not search volumes.', 'The last week is still in progress.'],
+    },
+  }
+  return { result, headline: `${input.terms[0]} leads (avg ${stats[0].average}) · ${related.reduce((s, r) => s + r.queriesRising.length, 0)} rising searches` }
 }
