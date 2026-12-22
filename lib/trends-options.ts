@@ -39,8 +39,8 @@ export const TREND_GEOS: { id: string; label: string }[] = [
   ...MARKETS.sort((a, b) => a.label.localeCompare(b.label)),
 ]
 
-/** Per run. Each market is a separate Google request, and more than 5 lines on one chart stops being readable. */
-export const MAX_MARKETS = 5
+/** Per run. Each market is a separate Google request, and more than 6 lines on one chart stops being readable. */
+export const MAX_MARKETS = 6
 
 /** Google Trends Explore URL for one market. The actor accepts these, one market each, in a single run. */
 export function trendsUrl(terms: string[], geo: string, timeRange: string, category: string) {

@@ -67,6 +67,8 @@
   --pillar-2: #db2777;
   --pillar-3: #7c3aed;
   --pillar-4: #059669;
+  /* 6th series (Trends markets only): rust, distinct from the five above for colour-blind readers */
+  --pillar-5: #9a3412;
 
   color-scheme: light;
 }
@@ -94,6 +96,7 @@
   --pillar-2: #ec4899;
   --pillar-3: #8b5cf6;
   --pillar-4: #10b981;
+  --pillar-5: #a8462a;
   --err-panel-bg: rgba(248, 113, 113, 0.15);
   --err-panel-text: #fca5a5;
   color-scheme: dark;

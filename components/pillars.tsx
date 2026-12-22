@@ -7,7 +7,7 @@ import type { ContentGap, Positioning, ProfilePost, ProfileResult, QuadrantKey }
 
 // Pillar colours are fixed by pillar index (colour follows the pillar, never its rank).
 // The order was validated so neighbouring pie slices stay apart for colour-blind readers.
-export const pillarColor = (i: number) => `var(--pillar-${i % 5})`
+export const pillarColor = (i: number) => `var(--pillar-${i % 6})`
 
 export interface PillarStat {
   index: number

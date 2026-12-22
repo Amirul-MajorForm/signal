@@ -24,7 +24,8 @@ export function LineChart({ labels, series, partialLast, height = 300 }: { label
 
   const colorOf = (i: number) => series[i]?.color ?? pillarColor(i)
   const W = Math.max(320, width || 800)
-  const endLabels = series.length <= 4
+  // Every line is named at its end (up to 6), so colour is never the only way to tell them apart.
+  const endLabels = series.length <= 6
   const PAD = { l: 34, r: endLabels ? Math.min(150, Math.max(70, Math.max(...series.map(s => s.name.length)) * 7 + 14)) : 12, t: 12, b: 28 }
   const n = labels.length
   const x = (i: number) => PAD.l + (n <= 1 ? 0 : (i / (n - 1)) * (W - PAD.l - PAD.r))

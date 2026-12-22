@@ -1,4 +1,4 @@
-// Google Trends: search interest over time for up to 5 terms across up to 5 markets,
+// Google Trends: search interest over time for up to 5 terms across up to 6 markets,
 // plus regions and related searches, then a Claude read of what it means for content and ads.
 // Actor: apify/google-trends-scraper (about USD 0.006 per result item).
 import { z } from 'zod'
