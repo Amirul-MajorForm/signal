@@ -6,10 +6,10 @@ import { ContextField, CountrySelect, Field, SubmitRow } from '@/components/form
 import { BarList, Card, Chip, CopyButton, ErrorPanel, Kpi, Segmented, Tabs, Thumb } from '@/components/ui'
 import { DataTable } from '@/components/DataTable'
 import { runAndWait } from '@/components/run'
-import { IconDownload, IconExternal } from '@/components/icons'
+import { IconDownload, IconExternal, IconSearch } from '@/components/icons'
 import { compact, DASH, int, proxied, shortDate } from '@/lib/format'
 import type {
-  AdvertiserLookupResult, DropKind, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, PageLookupResult, Run, StrategySection,
+  AdvertiserLookupResult, DroppedAd, DropKind, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, PageLookupResult, Run, StrategySection,
 } from '@/lib/types'
 
 // ── Forms ────────────────────────────────────────────────────
@@ -187,7 +187,40 @@ function Sections({ sections, render }: { sections: StrategySection[]; render?: 
   )
 }
 
-function MetaAdCard({ ad }: { ad: MetaAd }) {
+// ── Ad search (instant, in the browser) ──────────────────────
+const fold = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+const termsOf = (q: string) => fold(q).split(/\s+/).filter(Boolean)
+/** Every word must appear somewhere in the ad: page, headline, copy, CTA, link or merged pages. */
+function adMatches(text: string, terms: string[]) {
+  if (!terms.length) return true
+  const t = fold(text)
+  return terms.every(w => t.includes(w))
+}
+const metaText = (a: MetaAd) => [a.pageName, a.headline, a.body, a.cta, a.linkUrl, ...(a.otherPages || [])].filter(Boolean).join(' \n ')
+
+/** Wraps search words in <mark>. */
+function Hl({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length || !text) return <>{text}</>
+  const esc = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const parts = text.split(new RegExp(`(${esc.join('|')})`, 'gi'))
+  return <>{parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}</>
+}
+
+function AdSearch({ value, onChange, shown, total, placeholder }: { value: string; onChange: (v: string) => void; shown: number; total: number; placeholder?: string }) {
+  return (
+    <div className="ad-search">
+      <div className="ad-search-box">
+        <IconSearch width={15} height={15} />
+        <input className="input" type="search" value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder ?? 'Search ads: brand, product, offer, words in the copy…'} aria-label="Search ads"
+          onKeyDown={e => { if (e.key === 'Escape') onChange('') }} />
+        {value ? <button type="button" className="ad-search-clear" onClick={() => onChange('')} aria-label="Clear search">×</button> : null}
+      </div>
+      <span className="muted small" aria-live="polite">{value ? `${shown} of ${total} ads match` : `${total} ads`}</span>
+    </div>
+  )
+}
+
+function MetaAdCard({ ad, terms = [], drop, showPage }: { ad: MetaAd; terms?: string[]; drop?: DroppedAd; showPage?: boolean }) {
   return (
     <div className="media-card" style={!ad.isActive ? { opacity: 0.75 } : undefined}>
       <div className="media-thumb square">
@@ -209,8 +242,10 @@ function MetaAdCard({ ad }: { ad: MetaAd }) {
             <p className="small secondary" style={{ marginTop: 6 }}>{ad.roast.blurb}</p>
           </div>
         ) : null}
-        {ad.headline ? <div className="small" style={{ fontWeight: 700 }}>{ad.headline}</div> : null}
-        <div className="media-caption" title={ad.body}>{ad.body || <span className="muted">No copy</span>}</div>
+        {drop ? <div className="drop-note"><span className={`badge ${DROP_LABEL[drop.kind].tone}`}>{DROP_LABEL[drop.kind].label}</span> <span className="muted tiny">{drop.reason}</span></div> : null}
+        {showPage ? <div className="tiny muted ellipsis" title={ad.pageName}><Hl text={ad.pageName} terms={terms} />{ad.otherPages?.length ? ` +${ad.otherPages.length} more pages` : ''}</div> : null}
+        {ad.headline ? <div className="small" style={{ fontWeight: 700 }}><Hl text={ad.headline} terms={terms} /></div> : null}
+        <div className={`media-caption${terms.length ? ' open' : ''}`} title={ad.body}>{ad.body ? <Hl text={ad.body} terms={terms} /> : <span className="muted">No copy</span>}</div>
         <div className="row" style={{ gap: 4 }}>
           {ad.cta ? <span className="pill">{ad.cta}</span> : null}
           {ad.platforms.map(p => <span key={p} className="badge tone-neutral">{PLAT[p] ?? p.slice(0, 3)}</span>)}
@@ -243,6 +278,8 @@ function MetaBrandView({ run }: { run: Run<MetaBrandResult> }) {
   const [tab, setTab] = useState<'strategy' | 'ads' | 'export'>('strategy')
   const [filter, setFilter] = useState<AdFilter>('all')
   const [shown, setShown] = useState(24)
+  const [q, setQ] = useState('')
+  const terms = termsOf(q)
   const active = r.ads.filter(a => a.isActive).length
   const scored = r.ads.filter(a => a.roast)
   const avg = scored.length ? scored.reduce((s, a) => s + a.roast!.score, 0) / scored.length : null
@@ -254,9 +291,10 @@ function MetaBrandView({ run }: { run: Run<MetaBrandResult> }) {
     const f: Record<AdFilter, (a: MetaAd) => boolean> = {
       all: () => true, active: a => a.isActive, inactive: a => !a.isActive, video: a => a.format === 'video', image: a => a.format === 'image', carousel: a => a.format === 'carousel', top: a => !!a.roast,
     }
-    const l = r.ads.filter(f[filter])
+    const t = termsOf(q)
+    const l = r.ads.filter(a => f[filter](a) && adMatches(metaText(a), t))
     return filter === 'top' ? l.sort((a, b) => (b.roast?.score ?? 0) - (a.roast?.score ?? 0)) : l
-  }, [r.ads, filter])
+  }, [r.ads, filter, q])
 
   return (
     <>
@@ -284,12 +322,13 @@ function MetaBrandView({ run }: { run: Run<MetaBrandResult> }) {
 
       {tab === 'ads' && (
         <Card>
+          <AdSearch value={q} onChange={setQ} shown={list.length} total={r.ads.length} />
           <div className="chips" style={{ marginBottom: 14 }}>
             {([['all', 'All'], ['active', 'Active'], ['inactive', 'Ended'], ['video', 'Video'], ['image', 'Image'], ['carousel', 'Carousel'], ['top', 'Top scored']] as [AdFilter, string][]).map(([k, l]) => (
               <Chip key={k} on={filter === k} onClick={() => setFilter(k)}>{l}</Chip>
             ))}
           </div>
-          <div className="media-grid">{list.slice(0, shown).map(a => <MetaAdCard key={a.id} ad={a} />)}</div>
+          {list.length ? <div className="media-grid">{list.slice(0, shown).map(a => <MetaAdCard key={a.id} ad={a} terms={terms} />)}</div> : <p className="muted small">No ads match{q ? ` "${q}"` : ''}.</p>}
           {list.length > shown ? <div className="show-more" style={{ border: 0 }}><button className="btn sm" onClick={() => setShown(s => s + 24)}>Show more ({list.length - shown} left)</button></div> : null}
         </Card>
       )}
@@ -311,6 +350,9 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
   const r = run.result!
   const [tab, setTab] = useState<'analysis' | 'advertisers' | 'examples' | 'filtered' | 'export'>('analysis')
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [q, setQ] = useState('')
+  const [scope, setScope] = useState<'all' | 'analysed' | 'filtered'>('all')
+  const [shown, setShown] = useState(24)
   const totalAds = r.pages.reduce((s, p) => s + p.adCount, 0)
   const active = r.pages.reduce((s, p) => s + p.activeCount, 0)
   const zip = (section: number | 'all') => `/api/ads/zip?run=${run.id}&section=${section}`
@@ -319,6 +361,16 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
   const canExclude = !!r.ads
   const toggle = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const reanalyse = () => launch('meta-category', { ...run.input, fromRun: run.id, exclude: [...picked] })
+  // Every ad pulled: the analysed ones, then the filtered-out ones (older runs only have the examples).
+  const pool = useMemo(() => [
+    ...(r.ads || r.samples).map(ad => ({ ad, drop: undefined as DroppedAd | undefined })),
+    ...dropped.map(d => ({ ad: d.ad, drop: d })),
+  ], [r.ads, r.samples, dropped])
+  const terms = termsOf(q)
+  const matches = useMemo(() => {
+    const t = termsOf(q)
+    return pool.filter(x => (scope === 'all' || (scope === 'analysed' ? !x.drop : !!x.drop)) && adMatches(metaText(x.ad), t))
+  }, [pool, q, scope])
   return (
     <>
       {r.filterNote ? <div className="note-banner tone-warn">{r.filterNote}</div> : null}
@@ -334,7 +386,7 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: 'analysis', label: 'Theme analysis', count: r.sections.length },
         { id: 'advertisers', label: 'Advertisers', count: r.pages.length },
-        { id: 'examples', label: 'Example ads', count: r.samples.length },
+        { id: 'examples', label: r.ads ? 'All ads' : 'Example ads', count: pool.length },
         ...(r.dropped ? [{ id: 'filtered' as const, label: 'Filtered out', count: dropped.length }] : []),
         { id: 'export', label: 'Export' },
       ]} />
@@ -388,7 +440,22 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
         </Card>
       )}
 
-      {tab === 'examples' && <Card><div className="media-grid">{r.samples.map(a => <MetaAdCard key={a.id} ad={a} />)}</div></Card>}
+      {tab === 'examples' && (
+        <Card>
+          <AdSearch value={q} onChange={v => { setQ(v); setShown(24) }} shown={matches.length} total={pool.length} />
+          {dropped.length ? (
+            <div className="chips" style={{ marginBottom: 14 }}>
+              <Chip on={scope === 'all'} onClick={() => setScope('all')} count={pool.length}>All pulled</Chip>
+              <Chip on={scope === 'analysed'} onClick={() => setScope('analysed')} count={pool.length - dropped.length}>Analysed</Chip>
+              <Chip on={scope === 'filtered'} onClick={() => setScope('filtered')} count={dropped.length}>Filtered out</Chip>
+            </div>
+          ) : null}
+          {matches.length
+            ? <div className="media-grid">{matches.slice(0, shown).map(x => <MetaAdCard key={x.ad.id} ad={x.ad} terms={terms} drop={x.drop} showPage />)}</div>
+            : <p className="muted small">No ads match{q ? ` "${q}"` : ''}.{scope !== 'all' ? ' Try "All pulled".' : ''}</p>}
+          {matches.length > shown ? <div className="show-more" style={{ border: 0 }}><button className="btn sm" onClick={() => setShown(s => s + 24)}>Show more ({matches.length - shown} left)</button></div> : null}
+        </Card>
+      )}
 
       {tab === 'filtered' && (
         <>
@@ -444,10 +511,12 @@ function GoogleView({ run }: { run: Run<GoogleAdsResult> }) {
   const r = run.result!
   const [tab, setTab] = useState<'analysis' | 'ads' | 'export'>('analysis')
   const [fmt, setFmt] = useState('all')
+  const [q, setQ] = useState('')
+  const gTerms = termsOf(q)
   const active = r.ads.filter(a => a.isActive).length
   const surfaces = [...r.ads.flatMap(a => a.surfaces).reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])
   const formats = [...new Set(r.ads.map(a => a.format))]
-  const list = r.ads.filter(a => fmt === 'all' || a.format === fmt)
+  const list = r.ads.filter(a => (fmt === 'all' || a.format === fmt) && adMatches([a.advertiserName, a.headline, a.description, a.cta].join(' '), gTerms))
   const avgDays = r.ads.reduce((s, a) => s + a.servedDays, 0) / Math.max(1, r.ads.length)
   return (
     <>
@@ -468,6 +537,7 @@ function GoogleView({ run }: { run: Run<GoogleAdsResult> }) {
 
       {tab === 'ads' && (
         <Card>
+          <AdSearch value={q} onChange={setQ} shown={list.length} total={r.ads.length} placeholder="Search ads: headline, description, offer…" />
           <div className="row" style={{ marginBottom: 14, justifyContent: 'space-between' }}>
             <Segmented label="Format" value={fmt} onChange={setFmt} options={[{ id: 'all', label: 'All' }, ...formats.map(f => ({ id: f, label: f.toLowerCase() }))]} />
             <span className="muted small">Previews are Google's thumbnails; search ads render small.</span>
