@@ -2,11 +2,12 @@
 // Ported from competitor-analysis (CREEP). AI analysis runs automatically after every pull.
 import { z } from 'zod'
 import { runActor, ScrapeError } from '../apify'
-import { askJson, clean, contextBlock } from '../claude'
+import { askJson, clean, contextBlock, FAST_MODEL } from '../claude'
 import { registerJob } from '../runner'
+import { getRun } from '../store'
 import { isMock, mockAdsResult } from '../mock'
 import type {
-  AdvertiserLookupResult, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, MetaPageSummary, PageLookupResult,
+  AdvertiserLookupResult, DroppedAd, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, MetaPageSummary, PageLookupResult,
 } from '../types'
 
 const META_ACTOR = 'apify~facebook-ads-scraper'
@@ -24,11 +25,11 @@ function countryParams(country: string): Record<string, string> {
   return country && country !== 'ALL' ? { country, is_targeted_country: 'false' } : {}
 }
 
-async function pullMeta(url: string, limit: number, onTick: (f: number) => void) {
+async function pullMeta(url: string, limit: number, onTick: (f: number) => void, timeoutMs = 180_000, activeStatus = 'all') {
   const { items } = await runActor<Raw>(
     META_ACTOR,
-    { startUrls: [{ url }], count: limit, maxResults: limit, resultsLimit: limit, scrapeAdDetails: true, 'scrapePageAds.activeStatus': 'all' },
-    { timeoutMs: 180_000, limit, label: 'Meta Ad Library scraper', onTick },
+    { startUrls: [{ url }], count: limit, maxResults: limit, resultsLimit: limit, scrapeAdDetails: true, 'scrapePageAds.activeStatus': activeStatus },
+    { timeoutMs, limit, label: 'Meta Ad Library scraper', onTick },
   )
   return items.slice(0, limit)
 }
@@ -126,8 +127,10 @@ function dedupe(raw: Raw[]): MetaAd[] {
   }
   return groups.map(({ ad, variants }) => {
     const dates = variants.map(v => v.startDate).filter(Boolean).sort() as string[]
+    const others = [...new Set(variants.map(v => v.pageName))].filter(n => n !== ad.pageName)
     return {
       ...ad,
+      ...(others.length ? { otherPages: others } : {}),
       variantCount: variants.length,
       dateRange: dates.length > 1 ? `${dates[0].slice(0, 10)} to ${dates[dates.length - 1].slice(0, 10)}` : undefined,
     }
@@ -158,6 +161,7 @@ function summarisePages(ads: MetaAd[]): MetaPageSummary[] {
     if (!ad.pageId) continue
     const p = pages.get(ad.pageId) ?? { pageId: ad.pageId, pageName: ad.pageName, pageLogo: ad.pageLogo, categories: [], likes: 0, adCount: 0, activeCount: 0, formats: {}, platforms: [] }
     p.adCount++
+    if (ad.competitor) p.competitor = true
     if (ad.isActive) p.activeCount++
     p.formats[ad.format] = (p.formats[ad.format] || 0) + 1
     for (const pl of ad.platforms) if (!p.platforms.includes(pl)) p.platforms.push(pl)
@@ -248,49 +252,212 @@ ${ads.map((a, i) => `[Ad #${i}] ${a.format}${a.variantCount > 1 ? `, ${a.variant
   },
 })
 
-// ── Meta: category landscape ─────────────────────────────────
-registerJob<{ keyword: string; country: string; language: string; context: string }, MetaCategoryResult>({
+// ── Meta: category (keyword) ─────────────────────────────────
+const PULL = 200 // ads requested from the Ad Library before filtering
+const PER_ADVERTISER = 8 // unique creatives kept per advertiser, so one heavy spender cannot dominate
+const COMPETITOR_PULL = 20
+
+/** Facebook page IDs from IDs or Ad Library / page links, one per line or comma-separated. */
+function competitorIds(text: string): string[] {
+  const ids = text.split(/[\s,]+/).map(t => (t.match(/view_all_page_id=(\d+)/) || t.match(/[?&]id=(\d+)/) || t.match(/^(\d{6,})$/))?.[1]).filter(Boolean) as string[]
+  return [...new Set(ids)].slice(0, 10)
+}
+
+const domainOf = (u?: string) => { try { return u ? new URL(u).hostname.replace(/^www\./, '') : '' } catch { return '' } }
+
+const AdVerdicts = z.object({
+  verdicts: z.array(z.object({
+    i: z.number().describe('The [n] of the ad'),
+    verdict: z.enum(['relevant', 'adjacent', 'off_topic']),
+    reason: z.string().describe('At most 8 plain words, e.g. "Sells whitening strips" or "SEO agency, unrelated"'),
+  })).describe('One entry for EVERY ad listed'),
+})
+const MarketVerdicts = z.object({
+  advertisers: z.array(z.object({
+    i: z.number().describe('The [n] of the advertiser'),
+    market: z.enum(['yes', 'no', 'unclear']),
+    reason: z.string().describe('At most 8 plain words, e.g. "US prices and US shipping"'),
+  })).describe('One entry for EVERY advertiser listed'),
+})
+
+async function relevanceCheck(keyword: string, context: string, ads: MetaAd[]) {
+  const out = new Map<string, { verdict: 'relevant' | 'adjacent' | 'off_topic'; reason: string }>()
+  const chunks: MetaAd[][] = []
+  for (let i = 0; i < ads.length; i += 60) chunks.push(ads.slice(i, i + 60))
+  await Promise.all(chunks.map(async chunk => {
+    const res = await askJson(
+      AdVerdicts,
+      `We are mapping the Facebook/Instagram ad landscape for the category "${keyword}". The Ad Library keyword search is loose, so some of these ads are not about the category at all.
+${contextBlock(context)}
+Classify every ad:
+- relevant: the advertiser sells or promotes "${keyword}" itself (a product, treatment, service or class in this category).
+- adjacent: a neighbouring category a buyer might weigh up instead (e.g. veneers for teeth whitening), or a general business that offers it as one of many things.
+- off_topic: unrelated (agencies, courses, news, grants or loans, giveaways, or the words appear only in passing).
+
+ADS:
+${chunk.map((a, i) => `[${i}] ${clean(a.pageName, 60)}${domainOf(a.linkUrl) ? ` (${domainOf(a.linkUrl)})` : ''} | "${clean(a.headline, 100)}" | "${clean(a.body, 280)}"`).join('\n')}`,
+      { model: FAST_MODEL, maxTokens: 8000 },
+    )
+    for (const v of res.verdicts) if (chunk[v.i]) out.set(chunk[v.i].id, { verdict: v.verdict, reason: v.reason })
+  }))
+  return out
+}
+
+async function marketCheck(country: string, ads: MetaAd[]) {
+  const pages = [...new Map(ads.map(a => [a.pageId, a.pageName])).entries()]
+  const list = pages.map(([id, name], i) => {
+    const mine = ads.filter(a => a.pageId === id)
+    const domains = [...new Set(mine.map(a => domainOf(a.linkUrl)).filter(Boolean))].slice(0, 3)
+    return `[${i}] ${clean(name, 60)}${domains.length ? ` | links: ${domains.join(', ')}` : ''}\n  e.g. "${clean(mine[0].headline, 80)} ${clean(mine[0].body, 220)}"${mine[1] ? `\n  e.g. "${clean(mine[1].body, 160)}"` : ''}`
+  }).join('\n')
+  const res = await askJson(
+    MarketVerdicts,
+    `These advertisers showed up in the Meta Ad Library for ads seen in ${country}. Meta also returns brands from other countries whose ads merely reached ${country}.
+For each advertiser, does it actually sell to customers in ${country}?
+- yes: clear signs it serves ${country} (local domain, local currency, local addresses, areas or phone numbers, local delivery, local language, a known local brand).
+- no: clear signs it serves a different market (other currency, other country's addresses, "US only" shipping, a foreign clinic, a foreign domain such as .com.au).
+- unclear: no strong signal either way, which is common for global e-commerce brands.
+
+ADVERTISERS:
+${list}`,
+    { model: FAST_MODEL, maxTokens: 4000 },
+  )
+  const out = new Map<string, { market: 'yes' | 'no' | 'unclear'; reason: string }>()
+  for (const v of res.advertisers) if (pages[v.i]) out.set(pages[v.i][0], { market: v.market, reason: v.reason })
+  return out
+}
+
+/** Keep the strongest creatives per advertiser: active first, then longest running. */
+function capPerAdvertiser(ads: MetaAd[]) {
+  const by = new Map<string, MetaAd[]>()
+  for (const a of ads) by.set(a.pageId, [...(by.get(a.pageId) || []), a])
+  const kept: MetaAd[] = []
+  let capped = 0
+  for (const list of by.values()) {
+    list.sort((a, b) => Number(b.isActive) - Number(a.isActive) || (b.daysRunning ?? 0) - (a.daysRunning ?? 0))
+    kept.push(...list.slice(0, PER_ADVERTISER))
+    capped += Math.max(0, list.length - PER_ADVERTISER)
+  }
+  return { kept, capped }
+}
+
+type CategoryInput = { keyword: string; country: string; language: string; context: string; activeOnly: boolean; competitors: string; fromRun: string; exclude: string[] }
+
+async function analyseCategory(input: CategoryInput, ads: MetaAd[], ctx: { phase: (p: string, pct: number) => void }) {
+  const pages = summarisePages(ads)
+  // Up to 3 example ads per page are sent to Claude and kept for the example grid and ZIP.
+  const samples: MetaAd[] = []
+  for (const p of pages) samples.push(...ads.filter(a => a.pageId === p.pageId).slice(0, 3))
+  ctx.phase(`Analysing ${pages.length} advertisers with Claude`, 75)
+  const out = await askJson(
+    SectionsWithRefs('4-5 sections: dominant messaging themes; creative patterns overused vs underused; positioning clusters; gaps and whitespace; 2-3 tactical creative directions to test first'),
+    `Analyse the competitive ad landscape for the category "${input.keyword}" on Facebook/Instagram${input.country !== 'ALL' ? ` in ${input.country}` : ''}.
+These ads were already filtered to advertisers in the category. Pages marked [named competitor] were added by the user as known competitors.
+${contextBlock(input.context)}
+${pages.length} advertisers. Example ads are numbered [Ad #N]; use those numbers in adRefs.
+
+${pages.map(p => `Page: ${clean(p.pageName, 80)}${p.competitor ? ' [named competitor]' : ''} (${p.adCount} ads, ${p.activeCount} active, ${p.platforms.join(', ') || 'unknown platforms'})
+${samples.map((s, i) => ({ s, i })).filter(({ s }) => s.pageId === p.pageId).map(({ s, i }) => `  - [Ad #${i}] "${clean(s.headline, 120)}" | "${clean(s.body, 180)}" | CTA: ${clean(s.cta, 30) || 'none'} | ${s.format} | ${s.isActive ? 'active' : 'inactive'}`).join('\n')}`).join('\n\n')}`,
+    { system: STRATEGIST, maxTokens: 6000 },
+  )
+  for (const sec of out.sections) sec.adRefs = (sec.adRefs || []).filter(i => i >= 0 && i < samples.length).slice(0, 3)
+  return { pages, samples, sections: out.sections }
+}
+
+registerJob<CategoryInput, MetaCategoryResult>({
   tool: 'ads',
   mode: 'meta-category',
   parse: raw => {
     const keyword = String(raw.keyword ?? '').trim()
     if (!keyword) throw new Error('Enter a category keyword, e.g. "ultherapy" or "teeth whitening".')
-    return { keyword, country: String(raw.country ?? 'SG'), language: String(raw.language ?? 'ALL'), context: String(raw.context ?? '').trim() }
+    const competitors = String(raw.competitors ?? '').trim()
+    if (competitors && !competitorIds(competitors).length) throw new Error('Known competitors need Facebook page IDs or Ad Library links (with view_all_page_id=...), one per line.')
+    return {
+      keyword, country: String(raw.country ?? 'SG'), language: String(raw.language ?? 'ALL'), context: String(raw.context ?? '').trim(),
+      activeOnly: raw.activeOnly !== false && raw.activeOnly !== 'false', competitors,
+      fromRun: String(raw.fromRun ?? ''), exclude: Array.isArray(raw.exclude) ? raw.exclude.map(String) : [],
+    }
   },
   label: i => i.keyword,
-  sub: i => `Meta category · ${i.country === 'ALL' ? 'all countries' : i.country}`,
+  sub: i => `Meta category · ${i.country === 'ALL' ? 'all countries' : i.country}${i.fromRun ? ` · ${i.exclude.length} excluded` : ''}`,
+  cacheKey: i => i.fromRun ? `re|${i.fromRun}|${[...i.exclude].sort().join(',')}` : `${i.keyword.toLowerCase()}|${i.country}|${i.language}|${i.context}|${i.activeOnly}|${competitorIds(i.competitors).join(',')}`,
   run: async (input, ctx) => {
-    if (isMock()) return mockAdsResult('category', input, ctx) as { result: MetaCategoryResult; headline: string }
-    ctx.phase(`Pulling up to 100 ads for "${input.keyword}"`, 8)
-    const lang: Record<string, string> = input.language !== 'ALL' ? { 'content_languages[0]': input.language } : {}
-    const raw = await pullMeta(
-      libraryUrl({ ...countryParams(input.country), ...lang, q: input.keyword, search_type: 'keyword_unordered' }),
-      100,
-      f => ctx.phase(`Pulling up to 100 ads for "${input.keyword}"`, 8 + f * 52),
-    )
-    if (!raw.length) throw new ScrapeError(`No ads matched "${input.keyword}". Try a broader keyword or "All countries".`)
-    const ads = raw.map(normaliseMeta)
-    const pages = summarisePages(ads)
-    // Up to 3 example ads per page are sent to Claude and kept for the example grid and ZIP.
-    const samples: MetaAd[] = []
-    for (const p of pages) samples.push(...ads.filter(a => a.pageId === p.pageId).slice(0, 3))
-
-    ctx.phase(`Analysing ${pages.length} advertisers with Claude`, 65)
-    const out = await askJson(
-      SectionsWithRefs('4-5 sections: dominant messaging themes; creative patterns overused vs underused; positioning clusters; gaps and whitespace; 2-3 tactical creative directions to test first'),
-      `Analyse the competitive ad landscape for the category "${input.keyword}" on Facebook/Instagram.
-${contextBlock(input.context)}
-${pages.length} pages are running ${ads.length} ads. Example ads are numbered [Ad #N]; reference them in adRefs.
-
-${pages.map(p => `Page: ${clean(p.pageName, 80)} (${p.adCount} ads, ${p.activeCount} active, ${p.platforms.join(', ') || 'unknown platforms'})
-${samples.map((s, i) => ({ s, i })).filter(({ s }) => s.pageId === p.pageId).map(({ s, i }) => `  - [Ad #${i}] "${clean(s.headline, 120)}" | "${clean(s.body, 180)}" | CTA: ${clean(s.cta, 30) || 'none'} | ${s.format} | ${s.isActive ? 'active' : 'inactive'}`).join('\n')}`).join('\n\n')}`,
-      { system: STRATEGIST, maxTokens: 6000 },
-    )
-    for (const s of out.sections) s.adRefs = (s.adRefs || []).filter(i => i >= 0 && i < samples.length).slice(0, 3)
-    return {
-      result: { keyword: input.keyword, country: input.country, rawCount: raw.length, pages, samples, sections: out.sections },
-      headline: `${ads.length} ads · ${pages.length} advertisers · ${ads.filter(a => a.isActive).length} active`,
+    // Re-analysis: reuse the parent run's filtered ads, drop the excluded advertisers, analyse again. No new scrape.
+    if (input.fromRun) {
+      const parent = await getRun(input.fromRun)
+      const pr = parent?.result as MetaCategoryResult | undefined
+      if (!pr?.ads) throw new Error('The original run could not be found, or it was made before filtering existed. Run the category again.')
+      const exclude = new Set([...(pr.excluded || []), ...input.exclude])
+      const ads = pr.ads.filter(a => !exclude.has(a.pageId))
+      if (!ads.length) throw new Error('Every advertiser was excluded, so there is nothing left to analyse.')
+      const dropped: DroppedAd[] = [...(pr.dropped || []), ...pr.ads.filter(a => exclude.has(a.pageId) && !(pr.excluded || []).includes(a.pageId)).map(ad => ({ ad, kind: 'excluded' as const, reason: 'Excluded by you' }))]
+      const mock = isMock()
+      const analysis = mock
+        ? (await mockAdsResult('category', input, ctx) as { result: MetaCategoryResult }).result
+        : await analyseCategory(input, ads, ctx)
+      const pages = summarisePages(ads)
+      const samples = mock ? ads.slice(0, 9) : analysis.samples
+      const result: MetaCategoryResult = {
+        ...pr, pages, samples, sections: analysis.sections, ads, dropped, excluded: [...exclude], fromRun: input.fromRun,
+        funnel: pr.funnel ? { ...pr.funnel, analysed: ads.length } : undefined,
+      }
+      return { result, headline: `${ads.length} ads · ${pages.length} advertisers · ${exclude.size} excluded` }
     }
+    if (isMock()) return mockAdsResult('category', input, ctx) as { result: MetaCategoryResult; headline: string }
+
+    const lang: Record<string, string> = input.language !== 'ALL' ? { 'content_languages[0]': input.language } : {}
+    const status = input.activeOnly ? 'active' : 'all'
+    const ids = competitorIds(input.competitors)
+    ctx.phase(`Pulling up to ${PULL} ads for "${input.keyword}"`, 6)
+    const [raw, ...compRaw] = await Promise.all([
+      pullMeta(
+        libraryUrl({ ...countryParams(input.country), ...lang, q: input.keyword, search_type: 'keyword_unordered', active_status: status }),
+        PULL, f => ctx.phase(`Pulling up to ${PULL} ads for "${input.keyword}"`, 6 + f * 40), 300_000, status,
+      ),
+      ...ids.map(id => pullMeta(libraryUrl({ ...countryParams(input.country), view_all_page_id: id, search_type: 'page', active_status: status }), COMPETITOR_PULL, () => {}, 240_000, status).catch(() => [] as Raw[])),
+    ])
+    if (!raw.length && !compRaw.flat().length) throw new ScrapeError(`No ${input.activeOnly ? 'active ' : ''}ads matched "${input.keyword}". Try a broader keyword, "All countries"${input.activeOnly ? ', or include inactive ads' : ''}.`)
+
+    const compIds = new Set(compRaw.flat().map(r => String(snap(r).pageId ?? r.pageId ?? '')))
+    const unique = dedupe([...raw, ...compRaw.flat()]).map(a => (compIds.has(a.pageId) ? { ...a, competitor: true } : a))
+    const toCheck = unique.filter(a => !a.competitor)
+
+    ctx.phase(`Checking ${toCheck.length} ads for relevance`, 50)
+    const dropped: DroppedAd[] = []
+    let relevant = unique
+    let filterNote: string | undefined
+    let marketUnclear: string[] = []
+    const [rel, mkt] = await Promise.allSettled([
+      relevanceCheck(input.keyword, input.context, toCheck),
+      input.country !== 'ALL' && toCheck.length ? marketCheck(input.country, toCheck) : Promise.resolve(new Map<string, { market: 'yes' | 'no' | 'unclear'; reason: string }>()),
+    ])
+    if (rel.status === 'fulfilled') {
+      relevant = unique.filter(a => {
+        if (a.competitor) return true
+        const v = rel.value.get(a.id)
+        if (!v || v.verdict === 'relevant') return true
+        dropped.push({ ad: a, kind: v.verdict === 'adjacent' ? 'adjacent' : 'off-topic', reason: v.reason })
+        return false
+      })
+    } else filterNote = 'The relevance check failed this time, so every ad was kept.'
+    if (mkt.status === 'fulfilled') {
+      relevant = relevant.filter(a => {
+        const m = a.competitor ? undefined : mkt.value.get(a.pageId)
+        if (m?.market === 'no') { dropped.push({ ad: a, kind: 'out-of-market', reason: m.reason }); return false }
+        return true
+      })
+      marketUnclear = [...new Set(relevant.filter(a => mkt.value.get(a.pageId)?.market === 'unclear').map(a => a.pageId))]
+    } else filterNote = (filterNote ? filterNote + ' ' : '') + 'The market check failed this time, so no advertiser was removed for being in another market.'
+    if (!relevant.length) throw new ScrapeError(`None of the ${unique.length} ads for "${input.keyword}" looked like the category. Try a more specific keyword, or add known competitors.`)
+
+    const { kept, capped } = capPerAdvertiser(relevant)
+    const analysis = await analyseCategory(input, kept, ctx)
+    const result: MetaCategoryResult = {
+      keyword: input.keyword, country: input.country, rawCount: raw.length + compRaw.flat().length, ...analysis,
+      ads: kept, dropped, marketUnclear, excluded: [], activeOnly: input.activeOnly, filterNote,
+      funnel: { pulled: raw.length + compRaw.flat().length, unique: unique.length, relevant: relevant.length, capped, analysed: kept.length },
+    }
+    return { result, headline: `${kept.length} relevant ads · ${analysis.pages.length} advertisers · ${dropped.length} filtered out` }
   },
 })
 

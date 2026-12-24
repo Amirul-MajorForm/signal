@@ -344,9 +344,25 @@ export function mockAdsResult(kind: 'pages' | 'advertisers' | 'brand' | 'categor
       return { result, headline: `${ads.length} unique ads · ${ads.filter(a => a.isActive).length} active · ROAST avg 6.0` }
     }
     if (kind === 'category') {
-      const samples = mockMetaAds(9, pages.map(p => p.pageName))
-      const result: MetaCategoryResult = { keyword: String(input?.keyword || 'ultherapy'), country: String(input?.country || 'SG'), rawCount: 64, pages, samples, sections }
-      return { result, headline: `64 ads · ${pages.length} advertisers · 41 active` }
+      const names = [...pages.map(p => p.pageName), 'Dr Tan Skin Clinic']
+      const ads = mockMetaAds(22, names)
+      ads[3].otherPages = ['Radiance Medical Group']
+      const samples = names.flatMap(n => ads.filter(a => a.pageName === n).slice(0, 3))
+      const off = (i: number, page: string, head: string, body: string) => ({ ...mockMetaAds(1, [page])[0], id: `x${i}`, pageId: String(2000 + i), headline: head, body, imageUrl: demoThumb(20 + i, head, 'square') })
+      const dropped: MetaCategoryResult['dropped'] = [
+        { kind: 'off-topic', reason: 'SEO agency, unrelated to skin treatments', ad: off(1, 'Growth Lab Digital', 'Scale your clinic with SEO', 'We helped 40 aesthetic clinics double bookings. Free audit.') },
+        { kind: 'off-topic', reason: 'Health grants lead form, not a provider', ad: off(2, 'Health Haven', 'Grants for cosmetic treatments', 'Whether you need ultherapy, fillers or veneers, see if you qualify for a grant.') },
+        { kind: 'adjacent', reason: 'Fillers clinic, a neighbouring treatment', ad: off(3, 'Filler Bar', 'Lip filler from $299', 'Natural-looking lips in 20 minutes. Book your slot.') },
+        { kind: 'out-of-market', reason: 'Australian clinic, AUD prices', ad: off(4, 'Glow Clinic Sydney', 'Ultherapy Sydney $1,200', 'Visit our Bondi clinic for HIFU and ultherapy. AUD pricing.') },
+        { kind: 'out-of-market', reason: 'US med spa, US addresses', ad: off(5, 'Austin MedSpa', 'Ultherapy in Austin, TX', 'Spring special at our South Congress location.') },
+      ]
+      const pagesNow = names.map((n, i) => ({ ...(pages[i] || { ...pages[0], pageId: '1003', pageName: n }), pageId: String(1000 + i), pageName: n, adCount: ads.filter(a => a.pageName === n).length, activeCount: ads.filter(a => a.pageName === n && a.isActive).length }))
+      const result: MetaCategoryResult = {
+        keyword: String(input?.keyword || 'ultherapy'), country: String(input?.country || 'SG'), rawCount: 64, pages: pagesNow, samples, sections,
+        ads, dropped, marketUnclear: ['1002'], excluded: [], activeOnly: true,
+        funnel: { pulled: 64, unique: 31, relevant: 26, capped: 4, analysed: 22 },
+      }
+      return { result, headline: `22 relevant ads · ${names.length} advertisers · 5 filtered out` }
     }
     const ads = Array.from({ length: 12 }, (_, i) => ({
       creativeId: `CR${i}`, advertiserId: 'AR123', advertiserName: String(input?.advertiserName || 'Lumiere Aesthetics Pte Ltd'), format: i % 3 ? 'TEXT' : 'IMAGE',

@@ -9,7 +9,7 @@ import { runAndWait } from '@/components/run'
 import { IconDownload, IconExternal } from '@/components/icons'
 import { compact, DASH, int, proxied, shortDate } from '@/lib/format'
 import type {
-  AdvertiserLookupResult, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, PageLookupResult, Run, StrategySection,
+  AdvertiserLookupResult, DropKind, GoogleAd, GoogleAdsResult, MetaAd, MetaBrandResult, MetaCategoryResult, PageLookupResult, Run, StrategySection,
 } from '@/lib/types'
 
 // ── Forms ────────────────────────────────────────────────────
@@ -95,20 +95,30 @@ function MetaCategoryForm({ launch, busy }: { launch: Launch; busy: boolean }) {
   const [country, setCountry] = useState('SG')
   const [language, setLanguage] = useState('ALL')
   const [context, setContext] = useState('')
+  const [competitors, setCompetitors] = useState('')
+  const [activeOnly, setActiveOnly] = useState(true)
   return (
-    <form onSubmit={e => { e.preventDefault(); launch('meta-category', { keyword, country, language, context }) }}>
+    <form onSubmit={e => { e.preventDefault(); launch('meta-category', { keyword, country, language, context, competitors, activeOnly }) }}>
       <div className="form-grid">
-        <Field label="Category keyword" hint="Searches ad copy across every page. Up to 100 ads, grouped by advertiser.">
+        <Field label="Category keyword" hint="Pulls up to 200 ads, then Claude drops off-topic ones and advertisers from other markets. You can see what was dropped and why.">
           <input className="input" value={keyword} onChange={e => setKeyword(e.target.value)} placeholder="e.g. ultherapy, teeth whitening, pilates" required />
         </Field>
         <Field label="Country"><CountrySelect value={country} onChange={setCountry} allowAll /></Field>
       </div>
       <div className="form-grid" style={{ marginTop: 12 }}>
-        <ContextField value={context} onChange={setContext} placeholder="e.g. New entrant positioning as the premium, doctor-led option" />
+        <ContextField value={context} onChange={setContext} placeholder="e.g. We're a doctor-led clinic in Tanjong Pagar. Also guides what counts as relevant." />
+        <Field label="Known competitors (optional)" hint="Facebook page IDs or Ad Library links, one per line, up to 10. Their ads are always included.">
+          <textarea className="textarea" rows={2} value={competitors} onChange={e => setCompetitors(e.target.value)} placeholder={'e.g. 104532198765432\nhttps://www.facebook.com/ads/library/?view_all_page_id=...'} />
+        </Field>
+      </div>
+      <div className="form-grid" style={{ marginTop: 12 }}>
         <Field label="Ad language">
           <select className="select" value={language} onChange={e => setLanguage(e.target.value)}>
             <option value="ALL">Any language</option><option value="en">English</option><option value="zh">Chinese</option><option value="ms">Malay</option><option value="id">Indonesian</option><option value="th">Thai</option>
           </select>
+        </Field>
+        <Field label="Which ads">
+          <label className="check-row"><input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} /> Active ads only <span className="muted small">(leaves out ended campaigns)</span></label>
         </Field>
       </div>
       <SubmitRow busy={busy} label="Map the category" />
@@ -290,21 +300,44 @@ function MetaBrandView({ run }: { run: Run<MetaBrandResult> }) {
 }
 
 // ── Meta category ────────────────────────────────────────────
+const DROP_LABEL: Record<DropKind, { label: string; note: string; tone: string }> = {
+  'off-topic': { label: 'Off-topic', note: 'Matched the keyword but is not about the category.', tone: 'tone-bad' },
+  'out-of-market': { label: 'Other market', note: 'Advertiser sells to a different country; its ads only reached this one.', tone: 'tone-warn' },
+  adjacent: { label: 'Adjacent', note: 'A neighbouring category. Not analysed, but worth a look.', tone: 'tone-neutral' },
+  excluded: { label: 'Excluded by you', note: 'Removed in a re-analysis.', tone: 'tone-neutral' },
+}
+
 function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launch: Launch }) {
   const r = run.result!
-  const [tab, setTab] = useState<'analysis' | 'advertisers' | 'examples' | 'export'>('analysis')
+  const [tab, setTab] = useState<'analysis' | 'advertisers' | 'examples' | 'filtered' | 'export'>('analysis')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   const totalAds = r.pages.reduce((s, p) => s + p.adCount, 0)
   const active = r.pages.reduce((s, p) => s + p.activeCount, 0)
   const zip = (section: number | 'all') => `/api/ads/zip?run=${run.id}&section=${section}`
+  const dropped = r.dropped || []
+  const unclear = new Set(r.marketUnclear || [])
+  const canExclude = !!r.ads
+  const toggle = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const reanalyse = () => launch('meta-category', { ...run.input, fromRun: run.id, exclude: [...picked] })
   return (
     <>
+      {r.filterNote ? <div className="note-banner tone-warn">{r.filterNote}</div> : null}
+      {r.fromRun ? <div className="note-banner">Re-analysed without {r.excluded?.length ?? 0} advertiser{r.excluded?.length === 1 ? '' : 's'}, using the ads from <a href={`/ads?run=${r.fromRun}`}>the original run</a>. No new scrape.</div> : null}
       <div className="kpis">
-        <Kpi label="Ads found" value={r.rawCount} sub={`capped at 100 · ${active} active`} />
+        {r.funnel
+          ? <Kpi label="Ads analysed" value={r.funnel.analysed} sub={`of ${r.funnel.pulled} pulled · ${dropped.length} filtered out`} onClick={() => setTab('filtered')} tip="Pulled from the Ad Library, duplicates merged, off-topic and other-market ads removed, then capped at 8 per advertiser." />
+          : <Kpi label="Ads found" value={r.rawCount} sub={`capped at 100 · ${active} active`} />}
         <Kpi label="Advertisers" value={r.pages.length} onClick={() => setTab('advertisers')} />
         <Kpi label="Top advertiser" value={r.pages[0] ? `${r.pages[0].adCount} ads` : DASH} sub={r.pages[0]?.pageName} />
-        <Kpi label="Share of voice" value={r.pages[0] ? `${Math.round((r.pages[0].adCount / Math.max(1, totalAds)) * 100)}%` : DASH} sub="top advertiser's share of ads" />
+        <Kpi label="Share of voice" value={r.pages[0] ? `${Math.round((r.pages[0].adCount / Math.max(1, totalAds)) * 100)}%` : DASH} sub="top advertiser's share of analysed ads" />
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'analysis', label: 'Theme analysis', count: r.sections.length }, { id: 'advertisers', label: 'Advertisers', count: r.pages.length }, { id: 'examples', label: 'Example ads', count: r.samples.length }, { id: 'export', label: 'Export' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[
+        { id: 'analysis', label: 'Theme analysis', count: r.sections.length },
+        { id: 'advertisers', label: 'Advertisers', count: r.pages.length },
+        { id: 'examples', label: 'Example ads', count: r.samples.length },
+        ...(r.dropped ? [{ id: 'filtered' as const, label: 'Filtered out', count: dropped.length }] : []),
+        { id: 'export', label: 'Export' },
+      ]} />
 
       {tab === 'analysis' && (
         <Card title={`The "${r.keyword}" ad landscape`} note="Example ads per theme can be downloaded as a ZIP" action={<a className="btn sm" href={zip('all')}><IconDownload /> All examples (ZIP)</a>}>
@@ -328,11 +361,24 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
       )}
 
       {tab === 'advertisers' && (
-        <Card flush title="Who is advertising" note="Click a row to pull and score that advertiser's ads">
+        <Card flush title="Who is advertising"
+          note={canExclude ? 'Tick advertisers that do not belong, then re-analyse. Click a name to pull and score that advertiser.' : 'Click a row to pull and score that advertiser\'s ads'}
+          action={canExclude ? <button className="btn sm primary" disabled={!picked.size} onClick={reanalyse}>{picked.size ? `Exclude ${picked.size} and re-analyse` : 'Exclude and re-analyse'}</button> : undefined}>
           <DataTable rows={r.pages} rowKey={p => p.pageId} initialSort={{ key: 'ads', dir: 'desc' }}
             onRowClick={p => launch('meta-brand', { pageId: p.pageId, pageName: p.pageName, country: r.country, context: String(run.input.context ?? '') })}
             columns={[
-              { key: 'name', label: 'Page', value: p => p.pageName },
+              ...(canExclude ? [{ key: 'x', label: 'Exclude', render: (p: (typeof r.pages)[number]) => (
+                <label className="check-cell" onClick={e => e.stopPropagation()} title={`Exclude ${p.pageName}`}>
+                  <input type="checkbox" checked={picked.has(p.pageId)} onChange={() => toggle(p.pageId)} aria-label={`Exclude ${p.pageName}`} />
+                </label>
+              ) }] : []),
+              { key: 'name', label: 'Page', value: p => p.pageName, render: p => (
+                <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <span>{p.pageName}</span>
+                  {p.competitor ? <span className="badge tone-info">Named competitor</span> : null}
+                  {unclear.has(p.pageId) ? <span className="badge tone-warn" title="Claude could not confirm this advertiser sells in this market">Market unclear</span> : null}
+                </span>
+              ) },
               { key: 'ads', label: 'Ads', align: 'right', highlight: true, value: p => p.adCount },
               { key: 'active', label: 'Active', align: 'right', value: p => p.activeCount },
               { key: 'share', label: 'Share', align: 'right', value: p => p.adCount / Math.max(1, totalAds), render: p => `${Math.round((p.adCount / Math.max(1, totalAds)) * 100)}%` },
@@ -343,7 +389,52 @@ function MetaCategoryView({ run, launch }: { run: Run<MetaCategoryResult>; launc
       )}
 
       {tab === 'examples' && <Card><div className="media-grid">{r.samples.map(a => <MetaAdCard key={a.id} ad={a} />)}</div></Card>}
-      {tab === 'export' && <ExportCard data={{ keyword: r.keyword, country: r.country, analysis: r.sections, advertisers: r.pages, examples: r.samples }} note="Paste into Claude to write a category report." />}
+
+      {tab === 'filtered' && (
+        <>
+          {r.funnel ? (
+            <Card title="How the ads were narrowed down">
+              <div className="funnel">
+                {[
+                  { label: 'Pulled', value: r.funnel.pulled, note: 'from the Ad Library' },
+                  { label: 'Unique creatives', value: r.funnel.unique, note: 'variants and copies merged' },
+                  { label: 'Relevant', value: r.funnel.relevant, note: 'on-topic and in market' },
+                  { label: 'Analysed', value: r.ads?.length ?? r.funnel.analysed, note: r.funnel.capped ? `max 8 per advertiser (${r.funnel.capped} over the cap)` : 'max 8 per advertiser' },
+                ].map((f, i) => (
+                  <div key={f.label} className="funnel-step">
+                    <div className="label">{i ? '→ ' : ''}{f.label}</div>
+                    <div className="kpi-value">{f.value}</div>
+                    <div className="muted tiny">{f.note}</div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+          {(['off-topic', 'out-of-market', 'adjacent', 'excluded'] as DropKind[]).map(kind => {
+            const list = dropped.filter(d => d.kind === kind)
+            if (!list.length) return null
+            return (
+              <Card key={kind} title={<span className="row" style={{ gap: 8 }}><span className={`badge ${DROP_LABEL[kind].tone}`}>{DROP_LABEL[kind].label}</span><span>{list.length} ad{list.length === 1 ? '' : 's'}</span></span>} note={DROP_LABEL[kind].note}>
+                <div className="drop-list">
+                  {list.map(d => (
+                    <a key={d.ad.id} className="drop-row" href={d.ad.libraryUrl} target="_blank" rel="noreferrer">
+                      <div className="drop-thumb"><Thumb src={d.ad.imageUrl} alt={d.ad.headline || d.ad.pageName} /></div>
+                      <div className="drop-body">
+                        <div className="drop-top"><b>{d.ad.pageName}</b><span className="muted">· {d.reason}</span></div>
+                        <div className="small secondary ellipsis">{d.ad.headline ? `${d.ad.headline}: ` : ''}{d.ad.body}</div>
+                      </div>
+                      <IconExternal width={13} height={13} />
+                    </a>
+                  ))}
+                </div>
+              </Card>
+            )
+          })}
+          {!dropped.length ? <Card><p className="muted small">Nothing was filtered out. Every ad looked on-topic and in market.</p></Card> : null}
+        </>
+      )}
+
+      {tab === 'export' && <ExportCard data={{ keyword: r.keyword, country: r.country, analysis: r.sections, advertisers: r.pages, examples: r.samples, filteredOut: dropped.map(d => ({ page: d.ad.pageName, kind: d.kind, reason: d.reason })) }} note="Paste into Claude to write a category report." />}
     </>
   )
 }

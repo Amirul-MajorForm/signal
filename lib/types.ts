@@ -245,6 +245,10 @@ export interface MetaAd {
   variantCount: number
   dateRange?: string
   roast?: { score: number; blurb: string }
+  /** Other pages that ran the identical creative (merged as duplicates) */
+  otherPages?: string[]
+  /** Category mode: added from the known-competitors list, so never filtered */
+  competitor?: boolean
 }
 
 export interface StrategySection {
@@ -265,6 +269,8 @@ export interface MetaBrandResult {
 
 export interface MetaPageSummary {
   pageId: string
+  /** From the known-competitors list */
+  competitor?: boolean
   pageName: string
   pageLogo?: string
   categories: string[]
@@ -275,6 +281,10 @@ export interface MetaPageSummary {
   platforms: string[]
 }
 
+export type DropKind = 'adjacent' | 'off-topic' | 'out-of-market' | 'excluded'
+
+export interface DroppedAd { ad: MetaAd; kind: DropKind; reason: string }
+
 export interface MetaCategoryResult {
   keyword: string
   country: string
@@ -283,6 +293,19 @@ export interface MetaCategoryResult {
   /** Example ads referenced by index from the analysis */
   samples: MetaAd[]
   sections: StrategySection[]
+  /** Newer runs only: every ad that went into the analysis (unique, relevant, capped per advertiser) */
+  ads?: MetaAd[]
+  /** Newer runs only: ads left out, with Claude's reason */
+  dropped?: DroppedAd[]
+  funnel?: { pulled: number; unique: number; relevant: number; capped: number; analysed: number }
+  /** Advertisers whose market Claude could not confirm (kept, but flagged) */
+  marketUnclear?: string[]
+  excluded?: string[]
+  activeOnly?: boolean
+  /** Set when the relevance check failed and every ad was kept */
+  filterNote?: string
+  /** Set on re-analyses: the run this one was filtered from */
+  fromRun?: string
 }
 
 export interface GoogleAd {
