@@ -598,3 +598,9 @@ a.src:hover { background: var(--surface-hover); text-decoration: none; }
 mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 .media-caption.open { -webkit-line-clamp: 8; line-clamp: 8; }
 .drop-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ── Run history: bulk delete ────────────────────────── */
+.bulk-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 13px; flex-wrap: wrap; }
+.bulk-bar.on { background: var(--accent-light); }
+.btn.danger:not(:disabled) { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+.btn.danger:not(:disabled):hover { background: var(--bad-bg); }
